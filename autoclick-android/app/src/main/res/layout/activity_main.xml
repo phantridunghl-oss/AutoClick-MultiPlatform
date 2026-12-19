@@ -120,10 +120,18 @@
                     android:textColor="@color/accent_amber"
                     android:textStyle="bold" />
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Bấm nút tia sét trên thanh nổi 1 lần để tự động bắn chuỗi chạm liên tiếp."
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="10dp"
                     android:orientation="horizontal">
 
                     <Button
@@ -153,31 +161,58 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="10dp"
+                    android:baselineAligned="false"
                     android:orientation="horizontal">
 
-                    <EditText
-                        android:id="@+id/etBurstCount"
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:layout_weight="1"
-                        android:hint="Số lần (1-10000)"
-                        android:inputType="number"
-                        android:text="50"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_secondary" />
+                        android:orientation="vertical">
 
-                    <EditText
-                        android:id="@+id/etBurstDelay"
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Số lần chạm (1 - 10.000 lần)"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+
+                        <EditText
+                            android:id="@+id/etBurstCount"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:hint="VD: 50"
+                            android:inputType="number"
+                            android:text="100"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary" />
+                    </LinearLayout>
+
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:hint="Độ trễ (ms, từ 0)"
-                        android:inputType="number"
-                        android:text="10"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_secondary" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Độ trễ mỗi chạm (ms)"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+
+                        <EditText
+                            android:id="@+id/etBurstDelay"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:hint="VD: 10"
+                            android:inputType="number"
+                            android:text="10"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary" />
+                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -242,67 +277,131 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:baselineAligned="false"
                     android:orientation="horizontal">
 
-                    <EditText
-                        android:id="@+id/etStopCycles"
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:layout_weight="1"
-                        android:hint="Số chu kỳ (N)"
-                        android:inputType="number"
-                        android:text="100"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_secondary" />
+                        android:orientation="vertical">
 
-                    <EditText
-                        android:id="@+id/etStopSeconds"
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Số chu kỳ dừng (lần)"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+
+                        <EditText
+                            android:id="@+id/etStopCycles"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:hint="VD: 100"
+                            android:inputType="number"
+                            android:text="100"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary" />
+                    </LinearLayout>
+
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:hint="Thời lượng (giây)"
-                        android:inputType="number"
-                        android:text="60"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_secondary" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Thời gian tự dừng (giây)"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+
+                        <EditText
+                            android:id="@+id/etStopSeconds"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:hint="VD: 60"
+                            android:inputType="number"
+                            android:text="60"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <Switch
                     android:id="@+id/swAntiDetection"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="10dp"
                     android:text="Bật Anti-Detection (Ngẫu nhiên hóa)"
                     android:textColor="@color/text_primary" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Tự động lệch ngẫu nhiên thời gian và vị trí chạm để tránh bị game phát hiện."
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:baselineAligned="false"
                     android:orientation="horizontal">
 
-                    <EditText
-                        android:id="@+id/etJitterMs"
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:layout_weight="1"
-                        android:hint="Lệch thời gian (±ms)"
-                        android:inputType="number"
-                        android:text="15"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_secondary" />
+                        android:orientation="vertical">
 
-                    <EditText
-                        android:id="@+id/etJitterPx"
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Lệch thời gian (± ms)"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+
+                        <EditText
+                            android:id="@+id/etJitterMs"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:hint="VD: 15"
+                            android:inputType="number"
+                            android:text="15"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary" />
+                    </LinearLayout>
+
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:hint="Lệch tọa độ (±px)"
-                        android:inputType="number"
-                        android:text="5"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_secondary" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Lệch tọa độ (± pixel)"
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+
+                        <EditText
+                            android:id="@+id/etJitterPx"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:hint="VD: 5"
+                            android:inputType="number"
+                            android:text="5"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary" />
+                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>

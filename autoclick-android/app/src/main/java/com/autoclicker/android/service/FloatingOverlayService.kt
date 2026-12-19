@@ -211,7 +211,7 @@ class FloatingOverlayService : Service() {
         tvPlayPause?.setTextColor(
             getColor(if (running) R.color.accent_red else R.color.accent_green)
         )
-        // Make target markers non-touchable while clicking so taps pass through to underlying app!
+        // Make target markers non-touchable while clicking so taps pass through to underlying app
         targetViews.forEach { (_, markerView) ->
             val lp = markerView.layoutParams as WindowManager.LayoutParams
             lp.flags = if (running) {
@@ -259,10 +259,12 @@ class FloatingOverlayService : Service() {
         val tvIndex = markerView.findViewById<TextView>(R.id.tvTargetIndex)
         tvIndex.text = point.id.toString()
 
-        val halfSizePx = (23 * resources.displayMetrics.density).toInt()
+        // Ép cứng kích thước 48dp x 48dp trên WindowManager để tâm ngắm luôn tròn tuyệt đối
+        val targetSizePx = (TARGET_SIZE_DP * resources.displayMetrics.density).toInt()
+        val halfSizePx = targetSizePx / 2
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            targetSizePx,
+            targetSizePx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -374,6 +376,7 @@ class FloatingOverlayService : Service() {
 
     companion object {
         private const val NOTIFICATION_ID = 1042
+        private const val TARGET_SIZE_DP = 48
 
         @Volatile
         var isServiceRunning: Boolean = false
