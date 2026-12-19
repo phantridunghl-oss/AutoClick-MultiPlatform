@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 GITHUB_REPO = "phantridunghl-oss/AutoClick-MultiPlatform"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 

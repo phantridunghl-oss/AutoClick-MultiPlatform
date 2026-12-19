@@ -205,5 +205,17 @@ class TestAutoClickerCore(unittest.TestCase):
         self.assertFalse(is_newer_version("v1.1.1", "1.2.0"))
 
 
+class BindingTests(unittest.TestCase):
+    def test_label_and_roundtrip(self):
+        from core.hotkey_manager import format_binding_label, _canon
+        from core.models import AppConfig
+        self.assertEqual(format_binding_label("MOUSE4"), "Mouse 4")
+        self.assertEqual(format_binding_label("MIDDLE"), "Chuột giữa")
+        self.assertEqual(_canon("ctrl_l"), "CTRL")
+        cfg = AppConfig(hotkey="'", burst_hotkey="MOUSE5")
+        back = AppConfig.from_dict(cfg.to_dict())
+        self.assertEqual((back.hotkey, back.burst_hotkey), ("'", "MOUSE5"))
+
+
 if __name__ == "__main__":
     unittest.main()

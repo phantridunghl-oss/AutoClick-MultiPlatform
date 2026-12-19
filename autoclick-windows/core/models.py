@@ -140,6 +140,7 @@ class SingleTargetConfig:
 class AppConfig:
     active_mode: str = ClickMode.BURST.value
     hotkey: str = "F6"
+    burst_hotkey: str = ""
     always_on_top: bool = True
     show_target_overlay: bool = True
     burst: BurstConfig = field(default_factory=BurstConfig)
@@ -180,7 +181,8 @@ class AppConfig:
 
         cfg = cls(
             active_mode=data.get("active_mode", ClickMode.BURST.value),
-            hotkey=data.get("hotkey", "F6"),
+            hotkey=str(data.get("hotkey", "F6") or "F6"),
+            burst_hotkey=str(data.get("burst_hotkey", "") or ""),
             always_on_top=bool(data.get("always_on_top", True)),
             show_target_overlay=bool(data.get("show_target_overlay", True)),
             burst=BurstConfig(**{k: v for k, v in burst_data.items() if k in BurstConfig.__dataclass_fields__}),

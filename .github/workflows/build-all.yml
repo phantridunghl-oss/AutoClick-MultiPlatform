@@ -117,7 +117,7 @@ jobs:
         id: meta
         run: |
           VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' autoclick-android/app/build.gradle.kts | head -n 1)
-          VER="${VER:-1.2.0}"
+          VER="${VER:-1.2.1}"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
           ls -la release-assets
