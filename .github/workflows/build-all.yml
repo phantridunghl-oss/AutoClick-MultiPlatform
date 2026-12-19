@@ -72,13 +72,31 @@ jobs:
         working-directory: autoclick-android
         run: chmod +x ./gradlew
 
-      - name: Build Debug APK
+      - name: Generate Release Keystore
         working-directory: autoclick-android
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$GITHUB_WORKSPACE/autoclick-android/release.jks" \
+            -storetype JKS \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias autoclick \
+            -storepass "AutoClickRelease2026!" \
+            -keypass "AutoClickRelease2026!" \
+            -dname "CN=AutoClicker, OU=Dev, O=AutoClick, L=Hanoi, ST=HN, C=VN"
+          echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/autoclick-android/release.jks" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=AutoClickRelease2026!" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=autoclick" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=AutoClickRelease2026!" >> "$GITHUB_ENV"
+
+      - name: Build Release APK
+        working-directory: autoclick-android
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: Rename APK output
         working-directory: autoclick-android
-        run: cp app/build/outputs/apk/debug/app-debug.apk AutoClicker-Android.apk
+        run: cp app/build/outputs/apk/release/app-release.apk AutoClicker-Android.apk
 
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4
