@@ -17,7 +17,7 @@ except Exception:  # pragma: no cover
 
 from core.engine import ClickEngine
 from core.profiles import ProfileManager
-from core.updater import APP_VERSION, check_latest_release, download_and_launch_update
+from core.updater import APP_VERSION, check_latest_release, open_release_page
 from ui.mini_bar import MiniFloatingBar
 from ui.overlay import TargetOverlayManager
 from core.hotkey_manager import HotkeyManager, format_binding_label
@@ -1022,10 +1022,10 @@ class AutoClickerApp(ctk.CTk):
                 return
 
             def _apply() -> None:
-                if info["has_update"] and info["download_url"]:
+                if info["has_update"] and (info.get("html_url") or info.get("download_url")):
                     self._pending_update = info
                     self.lbl_update_msg.configure(text=f"🎉 Có bản mới {info['tag_name']}!")
-                    self.btn_update_now.configure(state="normal", text="Cập nhật ngay")
+                    self.btn_update_now.configure(state="normal", text="Mở trang tải")
                     if not self.update_banner.winfo_manager():
                         self.update_banner.pack(fill="x", padx=12, pady=3, after=self.top_bar)
                 elif not silent:
@@ -1036,41 +1036,15 @@ class AutoClickerApp(ctk.CTk):
         threading.Thread(target=_worker, daemon=True, name="AutoClick-UpdateCheck").start()
 
     def _start_update_download(self) -> None:
-        if self._updating or not self._pending_update:
+        if not self._pending_update:
             return
-        url = self._pending_update.get("download_url", "")
-        if not url:
-            return
-        self._updating = True
-        self.btn_update_now.configure(state="disabled", text="Đang tải...")
-
-        def _worker() -> None:
-            try:
-                restarting, msg = download_and_launch_update(
-                    url,
-                    on_progress=lambda p: self.after(
-                        0, lambda pct=p: self.lbl_update_msg.configure(text=f"⬇ Đang tải bản mới... {pct}%")
-                    ),
-                )
-            except Exception as exc:
-                def _err() -> None:
-                    self._updating = False
-                    self.btn_update_now.configure(state="normal", text="Thử lại")
-                    messagebox.showerror("Lỗi cập nhật", f"Tải bản mới thất bại: {exc}")
-                self.after(0, _err)
-                return
-
-            def _done() -> None:
-                self._updating = False
-                if restarting:
-                    self._on_close()
-                else:
-                    self.btn_update_now.configure(state="normal", text="Đã tải xong")
-                    self.lbl_update_msg.configure(text=msg)
-
-            self.after(0, _done)
-
-        threading.Thread(target=_worker, daemon=True, name="AutoClick-UpdateDL").start()
+        url = self._pending_update.get("html_url") or self._pending_update.get("download_url") or ""
+        try:
+            open_release_page(url)
+            tag = self._pending_update.get("tag_name", "")
+            self.lbl_update_msg.configure(text=f"🌐 Đã mở trang tải {tag} trên trình duyệt!")
+        except Exception as exc:
+            messagebox.showerror("Lỗi cập nhật", f"Không thể mở trình duyệt: {exc}")
 
     def _refresh_profile_selector(self) -> None:
         names = self.profile_mgr.list_names()

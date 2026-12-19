@@ -7,12 +7,14 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+import webbrowser
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 GITHUB_REPO = "phantridunghl-oss/AutoClick-MultiPlatform"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 
 
 def parse_version(tag: str) -> Tuple[int, ...]:
@@ -42,15 +44,21 @@ def check_latest_release(current_version: str = APP_VERSION, timeout: float = 8.
         data = json.loads(resp.read().decode("utf-8"))
 
     tag_name = str(data.get("tag_name", "")).strip()
-    html_url = str(data.get("html_url", "")).strip()
+    html_url = str(data.get("html_url", "")).strip() or RELEASES_PAGE_URL
     assets = data.get("assets", []) or []
 
     download_url = ""
     for asset in assets:
         name = str(asset.get("name", ""))
-        if name.lower() == "autoclicker-win.exe":
+        if name.lower() == "autoclicker-win-portable.zip":
             download_url = str(asset.get("browser_download_url", ""))
             break
+    if not download_url:
+        for asset in assets:
+            name = str(asset.get("name", ""))
+            if name.lower().endswith(".zip"):
+                download_url = str(asset.get("browser_download_url", ""))
+                break
     if not download_url:
         for asset in assets:
             name = str(asset.get("name", ""))
@@ -64,6 +72,13 @@ def check_latest_release(current_version: str = APP_VERSION, timeout: float = 8.
         "download_url": download_url,
         "html_url": html_url,
     }
+
+
+def open_release_page(url: str = "") -> str:
+    """Open the GitHub release page in the default browser."""
+    target = (url or "").strip() or RELEASES_PAGE_URL
+    webbrowser.open(target, new=2)
+    return target
 
 
 def download_and_launch_update(

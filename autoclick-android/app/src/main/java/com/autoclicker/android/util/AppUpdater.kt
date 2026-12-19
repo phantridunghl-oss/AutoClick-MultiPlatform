@@ -13,7 +13,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object AppUpdater {
-    const val CURRENT_VERSION = "1.2.2"
+    const val CURRENT_VERSION = "1.2.3"
     const val LATEST_RELEASE_URL =
         "https://api.github.com/repos/phantridunghl-oss/AutoClick-MultiPlatform/releases/latest"
 

@@ -125,7 +125,7 @@ class FloatingOverlayService : Service() {
             nm.createNotificationChannel(channel)
         }
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("AutoClicker Pro v1.2.2 đang chạy")
+            .setContentTitle("AutoClicker Pro v1.2.3 đang chạy")
             .setContentText("Thanh điều khiển nổi đang hiển thị trên màn hình")
             .setSmallIcon(R.drawable.ic_app_logo)
             .setOngoing(true)
