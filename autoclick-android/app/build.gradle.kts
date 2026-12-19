@@ -23,9 +23,9 @@ android {
             if (!keystorePath.isNullOrBlank()) {
                 storeFile = file(keystorePath)
             }
-            storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS")
-            keyPassword = System.getenv("KEY_PASSWORD")
+            storePassword = "123456"
+            keyAlias = "autoclick"
+            keyPassword = "123456"
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
