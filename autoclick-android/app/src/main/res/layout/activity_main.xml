@@ -36,7 +36,7 @@
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="3dp"
                 android:singleLine="true"
-                android:text="v1.2.1"
+                android:text="v1.2.2"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp"
                 android:textStyle="bold" />
