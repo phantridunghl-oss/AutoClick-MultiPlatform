@@ -1,0 +1,88 @@
+package com.autoclicker.android.model
+
+enum class ActionType(val displayName: String) {
+    SINGLE_CLICK("Click đơn"),
+    DOUBLE_CLICK("Double Click"),
+    LONG_PRESS("Nhấn giữ (Long Press)"),
+    SWIPE("Vuốt (Swipe)")
+}
+
+enum class StopConditionType {
+    INFINITE,
+    CYCLES,
+    DURATION
+}
+
+data class TargetPoint(
+    var id: Int = 1,
+    var x: Float = 500f,
+    var y: Float = 900f,
+    var action: ActionType = ActionType.SINGLE_CLICK,
+    var delayMs: Long = 100L,
+    var repeats: Int = 1,
+    var holdMs: Long = 300L,
+    var swipeDx: Float = 250f,
+    var swipeDy: Float = 0f,
+    var swipeDurationMs: Long = 250L
+) {
+    fun normalized(): TargetPoint {
+        delayMs = delayMs.coerceAtLeast(0L)
+        repeats = repeats.coerceIn(1, 10000)
+        holdMs = holdMs.coerceAtLeast(50L)
+        swipeDurationMs = swipeDurationMs.coerceAtLeast(50L)
+        return this
+    }
+}
+
+data class BurstConfig(
+    var count: Int = 50,
+    var delayMs: Long = 10L
+) {
+    fun normalized(): BurstConfig {
+        count = count.coerceIn(1, 10000)
+        delayMs = delayMs.coerceAtLeast(0L)
+        return this
+    }
+}
+
+data class StopCondition(
+    var mode: StopConditionType = StopConditionType.INFINITE,
+    var maxCycles: Int = 100,
+    var durationSeconds: Long = 60L
+) {
+    fun normalized(): StopCondition {
+        maxCycles = maxCycles.coerceAtLeast(1)
+        durationSeconds = durationSeconds.coerceAtLeast(1L)
+        return this
+    }
+}
+
+data class AntiDetectionConfig(
+    var enabled: Boolean = false,
+    var timeJitterMs: Long = 15L,
+    var posJitterPx: Int = 5
+) {
+    fun normalized(): AntiDetectionConfig {
+        timeJitterMs = timeJitterMs.coerceAtLeast(0L)
+        posJitterPx = posJitterPx.coerceAtLeast(0)
+        return this
+    }
+}
+
+data class AppConfig(
+    var burst: BurstConfig = BurstConfig(),
+    var targets: MutableList<TargetPoint> = mutableListOf(TargetPoint(id = 1, x = 540f, y = 1000f)),
+    var stopCondition: StopCondition = StopCondition(),
+    var antiDetection: AntiDetectionConfig = AntiDetectionConfig()
+) {
+    fun normalized(): AppConfig {
+        burst.normalized()
+        stopCondition.normalized()
+        antiDetection.normalized()
+        targets.forEachIndexed { index, target ->
+            target.id = index + 1
+            target.normalized()
+        }
+        return this
+    }
+}

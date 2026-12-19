@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import List
+
+
+class ClickMode(str, Enum):
+    BURST = "burst"
+    SINGLE = "single"
+    MULTI = "multi"
+
+
+class MouseButton(str, Enum):
+    LEFT = "left"
+    RIGHT = "right"
+    MIDDLE = "middle"
+
+
+class ActionType(str, Enum):
+    SINGLE_CLICK = "single_click"
+    DOUBLE_CLICK = "double_click"
+    LONG_PRESS = "long_press"
+    SWIPE = "swipe"
+
+
+class BurstTriggerMode(str, Enum):
+    PRESS_AND_BURST = "press_and_burst"
+    HOLD_TO_AUTO = "hold_to_auto"
+
+
+class StopConditionType(str, Enum):
+    INFINITE = "infinite"
+    CYCLES = "cycles"
+    DURATION = "duration"
+
+
+@dataclass
+class TargetPoint:
+    x: int = 500
+    y: int = 500
+    action: str = ActionType.SINGLE_CLICK.value
+    button: str = MouseButton.LEFT.value
+    delay_ms: int = 100
+    repeats: int = 1
+    hold_ms: int = 300
+    swipe_end_x: int = 700
+    swipe_end_y: int = 500
+    swipe_duration_ms: int = 250
+    label: str = ""
+
+    def clamp(self) -> "TargetPoint":
+        self.delay_ms = max(0, int(self.delay_ms))
+        self.repeats = max(1, min(10000, int(self.repeats)))
+        self.hold_ms = max(10, int(self.hold_ms))
+        self.swipe_duration_ms = max(10, int(self.swipe_duration_ms))
+        return self
+
+
+@dataclass
+class AntiDetectionConfig:
+    enabled: bool = False
+    time_jitter_ms: int = 15
+    pos_jitter_px: int = 3
+
+    def clamp(self) -> "AntiDetectionConfig":
+        self.time_jitter_ms = max(0, int(self.time_jitter_ms))
+        self.pos_jitter_px = max(0, int(self.pos_jitter_px))
+        return self
+
+
+@dataclass
+class StopCondition:
+    mode: str = StopConditionType.INFINITE.value
+    max_cycles: int = 100
+    duration_seconds: int = 60
+
+    def clamp(self) -> "StopCondition":
+        self.max_cycles = max(1, int(self.max_cycles))
+        self.duration_seconds = max(1, int(self.duration_seconds))
+        return self
+
+
+@dataclass
+class BurstConfig:
+    count: int = 50
+    delay_ms: int = 10
+    trigger_mode: str = BurstTriggerMode.PRESS_AND_BURST.value
+    button: str = MouseButton.LEFT.value
+    action: str = ActionType.SINGLE_CLICK.value
+    use_fixed_pos: bool = False
+    fixed_x: int = 500
+    fixed_y: int = 500
+
+    def clamp(self) -> "BurstConfig":
+        self.count = max(1, min(10000, int(self.count)))
+        self.delay_ms = max(0, int(self.delay_ms))
+        return self
+
+
+@dataclass
+class SingleTargetConfig:
+    use_current_pos: bool = True
+    x: int = 500
+    y: int = 500
+    button: str = MouseButton.LEFT.value
+    action: str = ActionType.SINGLE_CLICK.value
+    interval_ms: int = 50
+    hold_ms: int = 200
+
+    def clamp(self) -> "SingleTargetConfig":
+        self.interval_ms = max(0, int(self.interval_ms))
+        self.hold_ms = max(10, int(self.hold_ms))
+        return self
+
+
+@dataclass
+class AppConfig:
+    active_mode: str = ClickMode.BURST.value
+    hotkey: str = "F6"
+    always_on_top: bool = True
+    burst: BurstConfig = field(default_factory=BurstConfig)
+    single: SingleTargetConfig = field(default_factory=SingleTargetConfig)
+    targets: List[TargetPoint] = field(default_factory=list)
+    stop_condition: StopCondition = field(default_factory=StopCondition)
+    anti_detection: AntiDetectionConfig = field(default_factory=AntiDetectionConfig)
+
+    def normalize(self) -> "AppConfig":
+        self.burst.clamp()
+        self.single.clamp()
+        self.stop_condition.clamp()
+        self.anti_detection.clamp()
+        for t in self.targets:
+            t.clamp()
+        return self
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    def save_json(self, path: str | Path) -> None:
+        self.normalize()
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("w", encoding="utf-8") as f:
+            json.dump(self.to_dict(), f, indent=2, ensure_ascii=False)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "AppConfig":
+        burst_data = data.get("burst", {})
+        single_data = data.get("single", {})
+        stop_data = data.get("stop_condition", {})
+        anti_data = data.get("anti_detection", {})
+        targets_data = data.get("targets", [])
+
+        cfg = cls(
+            active_mode=data.get("active_mode", ClickMode.BURST.value),
+            hotkey=data.get("hotkey", "F6"),
+            always_on_top=bool(data.get("always_on_top", True)),
+            burst=BurstConfig(**{k: v for k, v in burst_data.items() if k in BurstConfig.__dataclass_fields__}),
+            single=SingleTargetConfig(**{k: v for k, v in single_data.items() if k in SingleTargetConfig.__dataclass_fields__}),
+            targets=[
+                TargetPoint(**{k: v for k, v in t.items() if k in TargetPoint.__dataclass_fields__})
+                for t in targets_data
+                if isinstance(t, dict)
+            ],
+            stop_condition=StopCondition(**{k: v for k, v in stop_data.items() if k in StopCondition.__dataclass_fields__}),
+            anti_detection=AntiDetectionConfig(**{k: v for k, v in anti_data.items() if k in AntiDetectionConfig.__dataclass_fields__}),
+        )
+        return cfg.normalize()
+
+    @classmethod
+    def load_json(cls, path: str | Path) -> "AppConfig":
+        with Path(path).open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        return cls.from_dict(data)

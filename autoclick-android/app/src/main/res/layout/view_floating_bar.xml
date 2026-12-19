@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/floatingRoot"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_floating_bar"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:padding="6dp">
+
+    <!-- Drag Handle & Collapse -->
+    <TextView
+        android:id="@+id/btnCollapse"
+        android:layout_width="44dp"
+        android:layout_height="30dp"
+        android:gravity="center"
+        android:text="☰"
+        android:textColor="@color/accent_sky"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:id="@+id/controlsContainer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/btnPlayPause"
+            android:layout_width="44dp"
+            android:layout_height="40dp"
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:text="▶"
+            android:textColor="@color/accent_green"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnBurstTrigger"
+            android:layout_width="44dp"
+            android:layout_height="38dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_burst_btn"
+            android:gravity="center"
+            android:text="⚡50x"
+            android:textColor="@color/bg_dark"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnAddTarget"
+            android:layout_width="44dp"
+            android:layout_height="38dp"
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:text="+"
+            android:textColor="@color/text_primary"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnRemoveTarget"
+            android:layout_width="44dp"
+            android:layout_height="38dp"
+            android:layout_marginTop="2dp"
+            android:gravity="center"
+            android:text="−"
+            android:textColor="@color/text_primary"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnCloseOverlay"
+            android:layout_width="44dp"
+            android:layout_height="34dp"
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:text="✕"
+            android:textColor="@color/accent_red"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+</LinearLayout>

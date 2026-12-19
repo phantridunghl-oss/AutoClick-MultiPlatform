@@ -1,0 +1,30 @@
+# Python / Windows
+__pycache__/
+*.py[cod]
+*$py.class
+*.spec
+autoclick-windows/build/
+autoclick-windows/dist/
+.venv/
+venv/
+*.egg-info/
+
+# Android / Gradle
+autoclick-android/.gradle/
+autoclick-android/build/
+autoclick-android/app/build/
+autoclick-android/local.properties
+autoclick-android/*.apk
+autoclick-android/.idea/
+*.iml
+*.hprof
+.cxx/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Internal sandbox artifacts
+artifacts/

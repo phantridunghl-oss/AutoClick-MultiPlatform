@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AutoClicker Pro</string>
+    <string name="accessibility_service_label">AutoClicker Pro Gesture Service</string>
+    <string name="accessibility_service_description">Cho phép AutoClicker Pro thực hiện chạm, nhấn giữ, vuốt và chuỗi Burst Click tự động trên màn hình mà không cần Root.</string>
+</resources>

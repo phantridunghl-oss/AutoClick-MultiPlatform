@@ -1,0 +1,88 @@
+name: Build AutoClick MultiPlatform (Windows & Android)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    name: Build Windows (.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "autoclick-windows/requirements.txt"
+
+      - name: Install dependencies
+        working-directory: autoclick-windows
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run core unit tests
+        working-directory: autoclick-windows
+        run: python -m unittest discover -s tests -v
+
+      - name: Build single-file executable with PyInstaller
+        working-directory: autoclick-windows
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name AutoClicker-Win `
+            --collect-all customtkinter `
+            --hidden-import pynput.keyboard._win32 `
+            --hidden-import pynput.mouse._win32 `
+            --hidden-import pystray._win32 `
+            main.py
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoClicker-Win
+          path: autoclick-windows/dist/AutoClicker-Win.exe
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android (.apk)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+          cache: "gradle"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Grant execute permission for gradlew
+        working-directory: autoclick-android
+        run: chmod +x ./gradlew
+
+      - name: Build Debug APK
+        working-directory: autoclick-android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK output
+        working-directory: autoclick-android
+        run: cp app/build/outputs/apk/debug/app-debug.apk AutoClicker-Android.apk
+
+      - name: Upload Android Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoClicker-Android
+          path: autoclick-android/AutoClicker-Android.apk
+          if-no-files-found: error

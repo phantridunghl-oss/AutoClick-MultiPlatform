@@ -1,0 +1,234 @@
+package com.autoclicker.android.service
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityEvent
+import com.autoclicker.android.model.ActionType
+import com.autoclicker.android.model.AntiDetectionConfig
+import com.autoclicker.android.model.AppConfig
+import com.autoclicker.android.model.StopCondition
+import com.autoclicker.android.model.StopConditionType
+import com.autoclicker.android.model.TargetPoint
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.random.Random
+
+class AutoClickAccessibilityService : AccessibilityService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var executionJob: Job? = null
+
+    @Volatile
+    var isRunning: Boolean = false
+        private set
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Not needed; gesture dispatch is triggered directly by FloatingOverlayService.
+    }
+
+    override fun onInterrupt() {
+        stopExecution()
+    }
+
+    override fun onDestroy() {
+        stopExecution()
+        scope.cancel()
+        if (instance === this) {
+            instance = null
+        }
+        super.onDestroy()
+    }
+
+    fun startLoop(config: AppConfig, onStateChanged: (Boolean) -> Unit) {
+        if (isRunning) return
+        val targets = config.targets.map { it.copy().normalized() }
+        if (targets.isEmpty()) return
+
+        isRunning = true
+        notifyState(onStateChanged, true)
+
+        executionJob = scope.launch {
+            val startTimeMs = SystemClock.elapsedRealtime()
+            var cyclesDone = 0
+            try {
+                while (isActive && !shouldStop(config.stopCondition, cyclesDone, startTimeMs)) {
+                    for (point in targets) {
+                        if (!isActive || shouldStop(config.stopCondition, cyclesDone, startTimeMs)) break
+                        executeTargetPoint(point, config.antiDetection)
+                    }
+                    cyclesDone++
+                }
+            } finally {
+                isRunning = false
+                notifyState(onStateChanged, false)
+            }
+        }
+    }
+
+    /**
+     * Burst Click with smart sequential GestureDescription queueing:
+     * waits for each gesture callback (onCompleted/onCancelled) before dispatching the next
+     * so Android's InputDispatcher never drops rapid 10-100+ burst taps.
+     */
+    fun triggerBurst(config: AppConfig, targetPoint: TargetPoint, onStateChanged: (Boolean) -> Unit) {
+        if (isRunning) return
+        val count = config.burst.count.coerceIn(1, 10000)
+        val baseDelayMs = config.burst.delayMs.coerceAtLeast(0L)
+        val anti = config.antiDetection
+
+        isRunning = true
+        notifyState(onStateChanged, true)
+
+        executionJob = scope.launch {
+            try {
+                for (i in 0 until count) {
+                    if (!isActive) break
+                    val (x, y) = applyPosJitter(targetPoint.x, targetPoint.y, anti)
+                    dispatchTapQueued(x, y, durationMs = 1L)
+                    if (i < count - 1) {
+                        val waitMs = applyTimeJitter(baseDelayMs, anti)
+                        if (waitMs > 0L) delay(waitMs)
+                    }
+                }
+            } finally {
+                isRunning = false
+                notifyState(onStateChanged, false)
+            }
+        }
+    }
+
+    fun stopExecution(onStateChanged: ((Boolean) -> Unit)? = null) {
+        executionJob?.cancel()
+        executionJob = null
+        isRunning = false
+        onStateChanged?.let { notifyState(it, false) }
+    }
+
+    private fun notifyState(cb: (Boolean) -> Unit, running: Boolean) {
+        mainHandler.post { cb(running) }
+    }
+
+    private fun shouldStop(stop: StopCondition, cyclesDone: Int, startTimeMs: Long): Boolean {
+        return when (stop.mode) {
+            StopConditionType.INFINITE -> false
+            StopConditionType.CYCLES -> cyclesDone >= stop.maxCycles
+            StopConditionType.DURATION ->
+                (SystemClock.elapsedRealtime() - startTimeMs) >= (stop.durationSeconds * 1000L)
+        }
+    }
+
+    private suspend fun executeTargetPoint(point: TargetPoint, anti: AntiDetectionConfig) {
+        for (r in 0 until point.repeats.coerceAtLeast(1)) {
+            if (!isRunning) return
+            val (sx, sy) = applyPosJitter(point.x, point.y, anti)
+            when (point.action) {
+                ActionType.SINGLE_CLICK -> {
+                    dispatchTapQueued(sx, sy, durationMs = 10L)
+                }
+                ActionType.DOUBLE_CLICK -> {
+                    dispatchTapQueued(sx, sy, durationMs = 10L)
+                    delay(35L)
+                    dispatchTapQueued(sx, sy, durationMs = 10L)
+                }
+                ActionType.LONG_PRESS -> {
+                    dispatchTapQueued(sx, sy, durationMs = point.holdMs.coerceAtLeast(50L))
+                }
+                ActionType.SWIPE -> {
+                    val (ex, ey) = applyPosJitter(point.x + point.swipeDx, point.y + point.swipeDy, anti)
+                    dispatchSwipeQueued(sx, sy, ex, ey, point.swipeDurationMs.coerceAtLeast(50L))
+                }
+            }
+            val waitMs = applyTimeJitter(point.delayMs, anti)
+            if (waitMs > 0L) delay(waitMs)
+        }
+    }
+
+    private suspend fun dispatchTapQueued(x: Float, y: Float, durationMs: Long): Boolean {
+        val safeX = x.coerceAtLeast(1f)
+        val safeY = y.coerceAtLeast(1f)
+        val path = Path().apply { moveTo(safeX, safeY) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(1L))
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchAndAwait(gesture, timeoutMs = durationMs + 500L)
+    }
+
+    private suspend fun dispatchSwipeQueued(
+        sx: Float,
+        sy: Float,
+        ex: Float,
+        ey: Float,
+        durationMs: Long
+    ): Boolean {
+        val path = Path().apply {
+            moveTo(sx.coerceAtLeast(1f), sy.coerceAtLeast(1f))
+            lineTo(ex.coerceAtLeast(1f), ey.coerceAtLeast(1f))
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(50L))
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchAndAwait(gesture, timeoutMs = durationMs + 700L)
+    }
+
+    private suspend fun dispatchAndAwait(gesture: GestureDescription, timeoutMs: Long): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        mainHandler.post {
+            val accepted = dispatchGesture(
+                gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        deferred.complete(true)
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        deferred.complete(false)
+                    }
+                },
+                null
+            )
+            if (!accepted) {
+                deferred.complete(false)
+            }
+        }
+        return withTimeoutOrNull(timeoutMs) { deferred.await() } ?: false
+    }
+
+    private fun applyPosJitter(x: Float, y: Float, anti: AntiDetectionConfig): Pair<Float, Float> {
+        if (!anti.enabled || anti.posJitterPx <= 0) return x to y
+        val r = anti.posJitterPx
+        val dx = Random.nextInt(-r, r + 1)
+        val dy = Random.nextInt(-r, r + 1)
+        return (x + dx) to (y + dy)
+    }
+
+    private fun applyTimeJitter(baseMs: Long, anti: AntiDetectionConfig): Long {
+        if (!anti.enabled || anti.timeJitterMs <= 0L) return baseMs.coerceAtLeast(0L)
+        val j = anti.timeJitterMs
+        val delta = Random.nextLong(-j, j + 1)
+        return (baseMs + delta).coerceAtLeast(0L)
+    }
+
+    companion object {
+        @Volatile
+        var instance: AutoClickAccessibilityService? = null
+            private set
+
+        fun isConnected(): Boolean = instance != null
+    }
+}
