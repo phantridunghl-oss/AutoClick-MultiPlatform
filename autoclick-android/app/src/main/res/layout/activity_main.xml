@@ -22,33 +22,99 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="⚡ AutoClicker Pro — Android"
+                android:text="⚡ AutoClicker Pro"
                 android:textColor="@color/text_primary"
-                android:textSize="19sp"
+                android:textSize="18sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvAppVersion"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="6dp"
                 android:background="@drawable/bg_chip_selected"
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="3dp"
                 android:singleLine="true"
-                android:text="v1.1.1"
+                android:text="v1.2.0"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp"
                 android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnCheckUpdate"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="🔄 Cập nhật"
+                android:textSize="11sp" />
         </LinearLayout>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Burst Click • Single Target • Multi-Target • Anti-Detection (Không cần Root)"
+            android:text="Burst Click • Single • Multi-Target Swipe • Auto-Updater (Không cần Root)"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
+
+        <!-- In-App Update Notification Banner -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardUpdateBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="#0C4A6E"
+            app:cardCornerRadius="12dp"
+            app:strokeColor="#38BDF8"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvUpdateMessage"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="🎉 Có bản cập nhật mới!"
+                        android:textColor="#E0F2FE"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnUpdateNow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:backgroundTint="@color/accent_amber"
+                        android:text="Cập nhật ngay"
+                        android:textColor="@color/bg_dark"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <ProgressBar
+                    android:id="@+id/pbUpdateDownload"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="6dp"
+                    android:layout_marginTop="8dp"
+                    android:max="100"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <!-- Permissions Card -->
         <com.google.android.material.card.MaterialCardView
@@ -275,25 +341,34 @@
                         android:checked="true"
                         android:text="Vô hạn"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
 
                     <RadioButton
                         android:id="@+id/rbStopCycles"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="N chu kỳ"
+                        android:text="Chu kỳ"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
 
                     <RadioButton
                         android:id="@+id/rbStopDuration"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="X giây"
+                        android:text="Giây"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="11sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbStopClicks"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Clicks"
+                        android:textColor="@color/text_primary"
+                        android:textSize="11sp" />
                 </RadioGroup>
 
                 <LinearLayout
@@ -306,24 +381,49 @@
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="8dp"
+                        android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Số chu kỳ dừng (lần)"
+                            android:text="Số chu kỳ"
                             android:textColor="#94A3B8"
-                            android:textSize="12sp" />
+                            android:textSize="11sp" />
 
                         <EditText
                             android:id="@+id/etStopCycles"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:hint="VD: 100"
+                            android:hint="100"
                             android:inputType="number"
                             android:text="100"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Số giây"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp" />
+
+                        <EditText
+                            android:id="@+id/etStopSeconds"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:hint="60"
+                            android:inputType="number"
+                            android:text="60"
                             android:textColor="@color/text_primary"
                             android:textColorHint="@color/text_secondary" />
                     </LinearLayout>
@@ -337,17 +437,17 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Thời gian tự dừng (giây)"
+                            android:text="Max Clicks"
                             android:textColor="#94A3B8"
-                            android:textSize="12sp" />
+                            android:textSize="11sp" />
 
                         <EditText
-                            android:id="@+id/etStopSeconds"
+                            android:id="@+id/etStopClicks"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:hint="VD: 60"
+                            android:hint="500"
                             android:inputType="number"
-                            android:text="60"
+                            android:text="500"
                             android:textColor="@color/text_primary"
                             android:textColorHint="@color/text_secondary" />
                     </LinearLayout>
@@ -492,7 +592,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Presets Card -->
+        <!-- App Whitelist & Auto-Hide Card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -509,9 +609,106 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="5. Lưu &amp; Tải Kịch bản (JSON Preset)"
+                    android:text="5. Khóa phạm vi an toàn (App Whitelist)"
                     android:textColor="@color/accent_sky"
                     android:textStyle="bold" />
+
+                <Switch
+                    android:id="@+id/swAppWhitelist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Tự ẩn thanh nổi khi thoát khỏi app/game đã chọn"
+                    android:textColor="@color/text_primary" />
+
+                <EditText
+                    android:id="@+id/etWhitelistPackages"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:hint="VD: com.roblox.client, com.dts.freefireth"
+                    android:inputType="text"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnPickWhitelistApps"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginTop="6dp"
+                    android:text="📱 Chọn app / game từ máy" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Presets & Multi-Profile Card -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            app:cardBackgroundColor="@color/surface_dark"
+            app:cardCornerRadius="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="6. Profile nhanh &amp; Kịch bản (JSON Preset)"
+                    android:textColor="@color/accent_sky"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnMainProfile1"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_chip_selected"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="Profile P1"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnMainProfile2"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_chip_unselected"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="Profile P2"
+                        android:textColor="#F8FAFC"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnMainProfile3"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_chip_unselected"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="Profile P3"
+                        android:textColor="#F8FAFC"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"

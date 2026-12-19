@@ -89,3 +89,46 @@ jobs:
           name: AutoClicker-Android
           path: autoclick-android/AutoClicker-Android.apk
           if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: AutoClicker-Win
+          path: release-assets
+
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: AutoClicker-Android
+          path: release-assets
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' autoclick-android/app/build.gradle.kts | head -n 1)
+          VER="${VER:-1.2.0}"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
+          ls -la release-assets
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: AutoClicker Pro ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            release-assets/AutoClicker-Win.exe
+            release-assets/AutoClicker-Android.apk

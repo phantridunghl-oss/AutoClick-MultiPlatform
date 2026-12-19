@@ -44,7 +44,15 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Not needed; gesture dispatch is triggered directly by FloatingOverlayService or Volume Key.
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString()?.trim().orEmpty()
+        if (pkg.isEmpty() || pkg == "com.android.systemui") return
+        if (pkg != currentForegroundPackage) {
+            currentForegroundPackage = pkg
+            mainHandler.post {
+                onForegroundAppChanged?.invoke(pkg)
+            }
+        }
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
@@ -88,11 +96,21 @@ class AutoClickAccessibilityService : AccessibilityService() {
         executionJob = scope.launch {
             val startTimeMs = SystemClock.elapsedRealtime()
             var cyclesDone = 0
+            val totalClicks = intArrayOf(0)
             try {
-                while (isActive && !shouldStop(config.stopCondition, cyclesDone, startTimeMs)) {
+                while (isActive && !shouldStop(config.stopCondition, cyclesDone, totalClicks[0], startTimeMs)) {
                     for (point in targets) {
-                        if (!isActive || shouldStop(config.stopCondition, cyclesDone, startTimeMs)) break
-                        executeTargetPoint(point, config.antiDetection)
+                        if (!isActive || shouldStop(config.stopCondition, cyclesDone, totalClicks[0], startTimeMs)) {
+                            break
+                        }
+                        executeTargetPoint(
+                            point = point,
+                            anti = config.antiDetection,
+                            stop = config.stopCondition,
+                            cyclesDone = cyclesDone,
+                            startTimeMs = startTimeMs,
+                            totalClicks = totalClicks
+                        )
                     }
                     cyclesDone++
                 }
@@ -146,18 +164,31 @@ class AutoClickAccessibilityService : AccessibilityService() {
         mainHandler.post { cb(running) }
     }
 
-    private fun shouldStop(stop: StopCondition, cyclesDone: Int, startTimeMs: Long): Boolean {
+    private fun shouldStop(
+        stop: StopCondition,
+        cyclesDone: Int,
+        totalClicks: Int,
+        startTimeMs: Long
+    ): Boolean {
         return when (stop.mode) {
             StopConditionType.INFINITE -> false
             StopConditionType.CYCLES -> cyclesDone >= stop.maxCycles
             StopConditionType.DURATION ->
                 (SystemClock.elapsedRealtime() - startTimeMs) >= (stop.durationSeconds * 1000L)
+            StopConditionType.MAX_CLICKS -> totalClicks >= stop.maxClicks
         }
     }
 
-    private suspend fun executeTargetPoint(point: TargetPoint, anti: AntiDetectionConfig) {
+    private suspend fun executeTargetPoint(
+        point: TargetPoint,
+        anti: AntiDetectionConfig,
+        stop: StopCondition,
+        cyclesDone: Int,
+        startTimeMs: Long,
+        totalClicks: IntArray
+    ) {
         for (r in 0 until point.repeats.coerceAtLeast(1)) {
-            if (!isRunning) return
+            if (!isRunning || shouldStop(stop, cyclesDone, totalClicks[0], startTimeMs)) return
             val (sx, sy) = applyPosJitter(point.x, point.y, anti)
             when (point.action) {
                 ActionType.SINGLE_CLICK -> {
@@ -176,6 +207,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
                     dispatchSwipeQueued(sx, sy, ex, ey, point.swipeDurationMs.coerceAtLeast(50L))
                 }
             }
+            totalClicks[0]++
             val waitMs = applyTimeJitter(point.delayMs, anti)
             if (waitMs > 0L) delay(waitMs)
         }
@@ -251,6 +283,13 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
         @Volatile
         var onVolumeDownTrigger: ((VolumeTriggerMode) -> Unit)? = null
+
+        @Volatile
+        var currentForegroundPackage: String? = null
+            private set
+
+        @Volatile
+        var onForegroundAppChanged: ((String) -> Unit)? = null
 
         fun isConnected(): Boolean = instance != null
     }

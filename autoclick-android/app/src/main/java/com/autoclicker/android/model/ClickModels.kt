@@ -10,7 +10,8 @@ enum class ActionType(val displayName: String) {
 enum class StopConditionType {
     INFINITE,
     CYCLES,
-    DURATION
+    DURATION,
+    MAX_CLICKS
 }
 
 enum class VolumeTriggerMode {
@@ -54,11 +55,13 @@ data class BurstConfig(
 data class StopCondition(
     var mode: StopConditionType = StopConditionType.INFINITE,
     var maxCycles: Int = 100,
-    var durationSeconds: Long = 60L
+    var durationSeconds: Long = 60L,
+    var maxClicks: Int = 500
 ) {
     fun normalized(): StopCondition {
         maxCycles = maxCycles.coerceAtLeast(1)
         durationSeconds = durationSeconds.coerceAtLeast(1L)
+        maxClicks = maxClicks.coerceAtLeast(1)
         return this
     }
 }
@@ -75,12 +78,27 @@ data class AntiDetectionConfig(
     }
 }
 
+data class AppWhitelistConfig(
+    var enabled: Boolean = false,
+    var allowedPackages: MutableList<String> = mutableListOf()
+) {
+    fun normalized(): AppWhitelistConfig {
+        allowedPackages = allowedPackages
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toMutableList()
+        return this
+    }
+}
+
 data class AppConfig(
     var burst: BurstConfig = BurstConfig(),
     var targets: MutableList<TargetPoint> = mutableListOf(TargetPoint(id = 1, x = 540f, y = 1000f)),
     var stopCondition: StopCondition = StopCondition(),
     var antiDetection: AntiDetectionConfig = AntiDetectionConfig(),
-    var volumeTriggerMode: VolumeTriggerMode? = VolumeTriggerMode.OFF
+    var volumeTriggerMode: VolumeTriggerMode? = VolumeTriggerMode.OFF,
+    var appWhitelist: AppWhitelistConfig? = AppWhitelistConfig()
 ) {
     fun normalized(): AppConfig {
         burst.normalized()
@@ -88,6 +106,11 @@ data class AppConfig(
         antiDetection.normalized()
         if (volumeTriggerMode == null) {
             volumeTriggerMode = VolumeTriggerMode.OFF
+        }
+        if (appWhitelist == null) {
+            appWhitelist = AppWhitelistConfig()
+        } else {
+            appWhitelist?.normalized()
         }
         targets.forEachIndexed { index, target ->
             target.id = index + 1

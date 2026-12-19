@@ -1,10 +1,13 @@
 package com.autoclicker.android.ui
 
+import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -12,14 +15,19 @@ import androidx.core.content.ContextCompat
 import com.autoclicker.android.R
 import com.autoclicker.android.data.PresetRepository
 import com.autoclicker.android.databinding.ActivityMainBinding
+import com.autoclicker.android.model.AppWhitelistConfig
 import com.autoclicker.android.model.StopConditionType
 import com.autoclicker.android.model.VolumeTriggerMode
 import com.autoclicker.android.service.AutoClickAccessibilityService
 import com.autoclicker.android.service.FloatingOverlayService
+import com.autoclicker.android.util.AppUpdater
+import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private var pendingUpdate: AppUpdater.UpdateInfo? = null
+    private var isDownloadingUpdate = false
 
     private val savePresetLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -55,17 +63,28 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        PresetRepository.loadDefault(this)
+        binding.tvAppVersion.text = "v${AppUpdater.CURRENT_VERSION}"
+        PresetRepository.loadProfiles(this)
         bindConfigToUi()
         setupListeners()
+        checkForUpdates(silent = true)
     }
 
     override fun onResume() {
         super.onResume()
         refreshStatusUi()
+        bindConfigToUi()
     }
 
     private fun setupListeners() {
+        binding.btnCheckUpdate.setOnClickListener {
+            checkForUpdates(silent = false)
+        }
+
+        binding.btnUpdateNow.setOnClickListener {
+            startUpdateDownload()
+        }
+
         binding.btnGrantOverlay.setOnClickListener {
             val intent = Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -84,6 +103,24 @@ class MainActivity : AppCompatActivity() {
 
         binding.rgVolumeTrigger.setOnCheckedChangeListener { _, _ ->
             syncUiToConfig()
+        }
+
+        binding.btnPickWhitelistApps.setOnClickListener {
+            showWhitelistAppPicker()
+        }
+
+        val profileChips = listOf(
+            binding.btnMainProfile1 to 0,
+            binding.btnMainProfile2 to 1,
+            binding.btnMainProfile3 to 2
+        )
+        profileChips.forEach { (chip, idx) ->
+            chip.setOnClickListener {
+                syncUiToConfig()
+                PresetRepository.switchProfile(idx, this)
+                bindConfigToUi()
+                Toast.makeText(this, "Đã chuyển sang Profile P${idx + 1}", Toast.LENGTH_SHORT).show()
+            }
         }
 
         binding.btnSavePreset.setOnClickListener {
@@ -118,6 +155,142 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun checkForUpdates(silent: Boolean) {
+        thread(name = "AutoClick-UpdateCheck") {
+            val info = AppUpdater.checkLatestRelease(AppUpdater.CURRENT_VERSION)
+            runOnUiThread {
+                if (info == null) {
+                    if (!silent) {
+                        Toast.makeText(this, "Không thể kiểm tra cập nhật lúc này.", Toast.LENGTH_SHORT).show()
+                    }
+                    return@runOnUiThread
+                }
+                if (info.hasUpdate && info.downloadUrl.isNotBlank()) {
+                    pendingUpdate = info
+                    binding.tvUpdateMessage.text = "🎉 Có bản mới ${info.tagName}!"
+                    binding.btnUpdateNow.isEnabled = true
+                    binding.btnUpdateNow.text = "Cập nhật ngay"
+                    binding.pbUpdateDownload.visibility = View.GONE
+                    binding.cardUpdateBanner.visibility = View.VISIBLE
+                } else if (!silent) {
+                    Toast.makeText(
+                        this,
+                        "Bạn đang dùng phiên bản mới nhất (v${AppUpdater.CURRENT_VERSION}).",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun startUpdateDownload() {
+        val info = pendingUpdate ?: return
+        if (isDownloadingUpdate || info.downloadUrl.isBlank()) return
+        isDownloadingUpdate = true
+        binding.btnUpdateNow.isEnabled = false
+        binding.btnUpdateNow.text = "Đang tải..."
+        binding.pbUpdateDownload.progress = 0
+        binding.pbUpdateDownload.visibility = View.VISIBLE
+
+        thread(name = "AutoClick-UpdateDownload") {
+            runCatching {
+                val apkFile = AppUpdater.downloadApk(this, info.downloadUrl) { pct ->
+                    runOnUiThread {
+                        binding.pbUpdateDownload.progress = pct
+                        binding.tvUpdateMessage.text = "⬇ Đang tải ${info.tagName}... $pct%"
+                    }
+                }
+                runOnUiThread {
+                    isDownloadingUpdate = false
+                    binding.btnUpdateNow.isEnabled = true
+                    binding.btnUpdateNow.text = "Cài đặt lại"
+                    val launched = AppUpdater.installApk(this, apkFile)
+                    if (!launched) {
+                        Toast.makeText(
+                            this,
+                            "Hãy cấp quyền 'Cài đặt ứng dụng không rõ nguồn gốc', sau đó bấm Cài đặt lại.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }.onFailure { err ->
+                runOnUiThread {
+                    isDownloadingUpdate = false
+                    binding.btnUpdateNow.isEnabled = true
+                    binding.btnUpdateNow.text = "Thử lại"
+                    binding.pbUpdateDownload.visibility = View.GONE
+                    Toast.makeText(this, "Lỗi tải cập nhật: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun showWhitelistAppPicker() {
+        val pm = packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(mainIntent, 0)
+        }
+
+        val apps = resolveInfos
+            .mapNotNull { ri ->
+                val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                if (pkg == packageName) return@mapNotNull null
+                val label = ri.loadLabel(pm).toString()
+                label to pkg
+            }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "Không tìm thấy danh sách app để chọn.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val currentSelected = binding.etWhitelistPackages.text.toString()
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableSet()
+
+        val labels = apps.map { "${it.first}\n(${it.second})" }.toTypedArray()
+        val checked = BooleanArray(apps.size) { i -> currentSelected.contains(apps[i].second) }
+
+        AlertDialog.Builder(this)
+            .setTitle("Chọn app/game được phép hiện thanh nổi")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                val pkg = apps[which].second
+                if (isChecked) currentSelected.add(pkg) else currentSelected.remove(pkg)
+            }
+            .setPositiveButton("Lưu") { _, _ ->
+                binding.etWhitelistPackages.setText(currentSelected.joinToString(", "))
+                binding.swAppWhitelist.isChecked = currentSelected.isNotEmpty()
+                syncUiToConfig()
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun updateProfileChipHighlights(activeIdx: Int) {
+        val chips = listOf(
+            binding.btnMainProfile1 to 0,
+            binding.btnMainProfile2 to 1,
+            binding.btnMainProfile3 to 2
+        )
+        chips.forEach { (chip, idx) ->
+            val active = idx == activeIdx
+            chip.setBackgroundResource(
+                if (active) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
+            )
+            chip.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFF8FAFC.toInt())
+        }
+    }
+
     private fun syncUiToConfig() {
         val cfg = PresetRepository.activeConfig
         cfg.burst.count = binding.etBurstCount.text.toString().toIntOrNull() ?: 100
@@ -126,10 +299,12 @@ class MainActivity : AppCompatActivity() {
         cfg.stopCondition.mode = when (binding.rgStopMode.checkedRadioButtonId) {
             R.id.rbStopCycles -> StopConditionType.CYCLES
             R.id.rbStopDuration -> StopConditionType.DURATION
+            R.id.rbStopClicks -> StopConditionType.MAX_CLICKS
             else -> StopConditionType.INFINITE
         }
         cfg.stopCondition.maxCycles = binding.etStopCycles.text.toString().toIntOrNull() ?: 100
         cfg.stopCondition.durationSeconds = binding.etStopSeconds.text.toString().toLongOrNull() ?: 60L
+        cfg.stopCondition.maxClicks = binding.etStopClicks.text.toString().toIntOrNull() ?: 500
 
         cfg.antiDetection.enabled = binding.swAntiDetection.isChecked
         cfg.antiDetection.timeJitterMs = binding.etJitterMs.text.toString().toLongOrNull() ?: 15L
@@ -140,6 +315,17 @@ class MainActivity : AppCompatActivity() {
             R.id.rbVolBurst -> VolumeTriggerMode.BURST_CLICK
             else -> VolumeTriggerMode.OFF
         }
+
+        val packages = binding.etWhitelistPackages.text.toString()
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toMutableList()
+        cfg.appWhitelist = AppWhitelistConfig(
+            enabled = binding.swAppWhitelist.isChecked,
+            allowedPackages = packages
+        )
 
         PresetRepository.updateConfig(cfg, this)
     }
@@ -153,9 +339,11 @@ class MainActivity : AppCompatActivity() {
             StopConditionType.INFINITE -> binding.rbStopInfinite.isChecked = true
             StopConditionType.CYCLES -> binding.rbStopCycles.isChecked = true
             StopConditionType.DURATION -> binding.rbStopDuration.isChecked = true
+            StopConditionType.MAX_CLICKS -> binding.rbStopClicks.isChecked = true
         }
         binding.etStopCycles.setText(cfg.stopCondition.maxCycles.toString())
         binding.etStopSeconds.setText(cfg.stopCondition.durationSeconds.toString())
+        binding.etStopClicks.setText(cfg.stopCondition.maxClicks.toString())
 
         binding.swAntiDetection.isChecked = cfg.antiDetection.enabled
         binding.etJitterMs.setText(cfg.antiDetection.timeJitterMs.toString())
@@ -166,6 +354,12 @@ class MainActivity : AppCompatActivity() {
             VolumeTriggerMode.BURST_CLICK -> binding.rbVolBurst.isChecked = true
             VolumeTriggerMode.OFF -> binding.rbVolOff.isChecked = true
         }
+
+        val wl = cfg.appWhitelist ?: AppWhitelistConfig()
+        binding.swAppWhitelist.isChecked = wl.enabled
+        binding.etWhitelistPackages.setText(wl.allowedPackages.joinToString(", "))
+
+        updateProfileChipHighlights(PresetRepository.activeProfileIndex)
     }
 
     private fun refreshStatusUi() {

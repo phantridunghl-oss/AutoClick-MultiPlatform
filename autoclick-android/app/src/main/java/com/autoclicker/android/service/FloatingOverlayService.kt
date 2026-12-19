@@ -9,7 +9,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -50,12 +52,15 @@ class FloatingOverlayService : Service() {
     private var miniBubbleParams: WindowManager.LayoutParams? = null
     private var quickSettingsView: View? = null
     private var quickSettingsParams: WindowManager.LayoutParams? = null
+    private var swipeArrowView: SwipeArrowOverlayView? = null
     private val targetViews = mutableListOf<Pair<TargetPoint, View>>()
+    private val swipeEndViews = mutableListOf<Pair<TargetPoint, View>>()
 
     private var isCollapsed = false
     private var isMinimizedToBubble = false
     private var isTargetsLocked = false
     private var isAutoRunning = false
+    private var isHiddenByWhitelist = false
 
     private var tvPlayPause: TextView? = null
     private var tvBurstTrigger: TextView? = null
@@ -69,6 +74,7 @@ class FloatingOverlayService : Service() {
         isServiceRunning = true
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startForegroundNotification()
+        setupSwipeArrowOverlay()
         setupFloatingBar()
         setupMiniBubble()
         syncTargetsFromConfig()
@@ -80,15 +86,27 @@ class FloatingOverlayService : Service() {
                 VolumeTriggerMode.OFF -> Unit
             }
         }
+
+        AutoClickAccessibilityService.onForegroundAppChanged = { pkg ->
+            handleForegroundAppChanged(pkg)
+        }
+        AutoClickAccessibilityService.currentForegroundPackage?.let {
+            handleForegroundAppChanged(it)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         updateBurstBadge()
+        rebuildTargetOverlays()
+        AutoClickAccessibilityService.currentForegroundPackage?.let {
+            handleForegroundAppChanged(it)
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
         AutoClickAccessibilityService.onVolumeDownTrigger = null
+        AutoClickAccessibilityService.onForegroundAppChanged = null
         AutoClickAccessibilityService.instance?.stopExecution()
         removeAllOverlays()
         isServiceRunning = false
@@ -107,7 +125,7 @@ class FloatingOverlayService : Service() {
             nm.createNotificationChannel(channel)
         }
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("AutoClicker Pro đang chạy")
+            .setContentTitle("AutoClicker Pro v1.2.0 đang chạy")
             .setContentText("Thanh điều khiển nổi đang hiển thị trên màn hình")
             .setSmallIcon(R.drawable.ic_app_logo)
             .setOngoing(true)
@@ -122,6 +140,38 @@ class FloatingOverlayService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+    }
+
+    private fun handleForegroundAppChanged(pkg: String) {
+        val wl = PresetRepository.activeConfig.appWhitelist
+        if (wl == null || !wl.enabled || wl.allowedPackages.isEmpty()) {
+            if (isHiddenByWhitelist) {
+                isHiddenByWhitelist = false
+                applyWhitelistVisibility(true)
+            }
+            return
+        }
+        val allowed = pkg == packageName || wl.allowedPackages.contains(pkg)
+        if (!allowed && !isHiddenByWhitelist) {
+            isHiddenByWhitelist = true
+            AutoClickAccessibilityService.instance?.stopExecution { running ->
+                updatePlayStateUi(running)
+            }
+            closeQuickSettingsPopup()
+            applyWhitelistVisibility(false)
+        } else if (allowed && isHiddenByWhitelist) {
+            isHiddenByWhitelist = false
+            applyWhitelistVisibility(true)
+        }
+    }
+
+    private fun applyWhitelistVisibility(visible: Boolean) {
+        val vis = if (visible) View.VISIBLE else View.GONE
+        floatingBarView?.visibility = if (visible && !isMinimizedToBubble) View.VISIBLE else View.GONE
+        miniBubbleView?.visibility = if (visible && isMinimizedToBubble) View.VISIBLE else View.GONE
+        swipeArrowView?.visibility = vis
+        targetViews.forEach { (_, v) -> v.visibility = vis }
+        swipeEndViews.forEach { (_, v) -> v.visibility = vis }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -169,6 +219,25 @@ class FloatingOverlayService : Service() {
                 else -> false
             }
         }
+    }
+
+    private fun setupSwipeArrowOverlay() {
+        val arrow = SwipeArrowOverlayView(this)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        swipeArrowView = arrow
+        windowManager.addView(arrow, params)
+    }
+
+    private fun refreshSwipeArrows() {
+        swipeArrowView?.setTargets(PresetRepository.activeConfig.targets.toList())
     }
 
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
@@ -240,7 +309,6 @@ class FloatingOverlayService : Service() {
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
     private fun showQuickSettingsPopup() {
         if (quickSettingsView != null) return
-        val cfg = PresetRepository.activeConfig
         val view = LayoutInflater.from(this).inflate(R.layout.view_quick_settings_popup, null)
         quickSettingsView = view
 
@@ -251,7 +319,6 @@ class FloatingOverlayService : Service() {
         )
         val maxScrollHeightPx = (QUICK_POPUP_MAX_HEIGHT_DP * dm.density).toInt()
 
-        // Dùng Gravity.TOP|START để kéo thả mượt, và bật FLAG_NOT_FOCUSABLE động
         val params = WindowManager.LayoutParams(
             popupWidthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -268,6 +335,9 @@ class FloatingOverlayService : Service() {
         val header = view.findViewById<LinearLayout>(R.id.quickPopupHeader)
         val scrollView = view.findViewById<ScrollView>(R.id.quickPopupScroll)
         val btnClose = view.findViewById<TextView>(R.id.btnQuickClose)
+        val btnProfile1 = view.findViewById<TextView>(R.id.btnProfile1)
+        val btnProfile2 = view.findViewById<TextView>(R.id.btnProfile2)
+        val btnProfile3 = view.findViewById<TextView>(R.id.btnProfile3)
         val btn10 = view.findViewById<TextView>(R.id.btnQuickBurst10)
         val btn50 = view.findViewById<TextView>(R.id.btnQuickBurst50)
         val btn100 = view.findViewById<TextView>(R.id.btnQuickBurst100)
@@ -278,14 +348,13 @@ class FloatingOverlayService : Service() {
         val btnStopInfinite = view.findViewById<TextView>(R.id.btnStopInfinite)
         val btnStopCycles = view.findViewById<TextView>(R.id.btnStopCycles)
         val btnStopDuration = view.findViewById<TextView>(R.id.btnStopDuration)
+        val btnStopClicks = view.findViewById<TextView>(R.id.btnStopClicks)
         val tvStopLabel = view.findViewById<TextView>(R.id.tvQuickStopValueLabel)
         val etStopValue = view.findViewById<EditText>(R.id.etQuickStopValue)
         val btnApply = view.findViewById<TextView>(R.id.btnQuickApply)
 
-        // Kéo thả bảng Cài đặt nhanh bằng thanh tiêu đề trên cùng
         attachOverlayDragListener(header, view, params, onTap = null)
 
-        // Giới hạn chiều cao tối đa 420dp cho ScrollView để không tràn màn hình
         scrollView.post {
             if (scrollView.height > maxScrollHeightPx) {
                 val lp = scrollView.layoutParams
@@ -295,7 +364,18 @@ class FloatingOverlayService : Service() {
             }
         }
 
-        var selectedStopMode = cfg.stopCondition.mode
+        var selectedStopMode = PresetRepository.activeConfig.stopCondition.mode
+
+        fun updateProfileChipHighlights(activeIdx: Int) {
+            val chips = listOf(btnProfile1 to 0, btnProfile2 to 1, btnProfile3 to 2)
+            chips.forEach { (chip, idx) ->
+                val active = idx == activeIdx
+                chip.setBackgroundResource(
+                    if (active) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
+                )
+                chip.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFF8FAFC.toInt())
+            }
+        }
 
         fun updateBurstChipHighlights(countVal: Int?) {
             val chips = listOf(btn10 to 10, btn50 to 50, btn100 to 100)
@@ -309,11 +389,13 @@ class FloatingOverlayService : Service() {
         }
 
         fun updateStopModeChips(mode: StopConditionType) {
+            val cfg = PresetRepository.activeConfig
             selectedStopMode = mode
             val mapping = listOf(
                 btnStopInfinite to StopConditionType.INFINITE,
                 btnStopCycles to StopConditionType.CYCLES,
-                btnStopDuration to StopConditionType.DURATION
+                btnStopDuration to StopConditionType.DURATION,
+                btnStopClicks to StopConditionType.MAX_CLICKS
             )
             mapping.forEach { (chip, m) ->
                 val active = m == mode
@@ -341,15 +423,26 @@ class FloatingOverlayService : Service() {
                     etStopValue.alpha = 1.0f
                     etStopValue.setText(cfg.stopCondition.durationSeconds.toString())
                 }
+                StopConditionType.MAX_CLICKS -> {
+                    tvStopLabel.text = "Tổng clicks:"
+                    etStopValue.isEnabled = true
+                    etStopValue.alpha = 1.0f
+                    etStopValue.setText(cfg.stopCondition.maxClicks.toString())
+                }
             }
         }
 
-        etCount.setText(cfg.burst.count.toString())
-        etDelay.setText(cfg.burst.delayMs.toString())
-        updateBurstChipHighlights(cfg.burst.count)
-        updateStopModeChips(selectedStopMode)
+        fun bindActiveConfigToPopup() {
+            val cfg = PresetRepository.activeConfig
+            updateProfileChipHighlights(PresetRepository.activeProfileIndex)
+            etCount.setText(cfg.burst.count.toString())
+            etDelay.setText(cfg.burst.delayMs.toString())
+            updateBurstChipHighlights(cfg.burst.count)
+            updateStopModeChips(cfg.stopCondition.mode)
+        }
 
-        // Đồng bộ 2 chiều giữa ô nhập số Burst tùy chỉnh và 3 nút 10x/50x/100x
+        bindActiveConfigToPopup()
+
         etCount.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -358,7 +451,6 @@ class FloatingOverlayService : Service() {
             }
         })
 
-        // Bật focusable động khi chạm vào ô nhập số, tắt ngay khi nhập xong
         val editFields = listOf(etCount, etDelay, etStopValue)
         editFields.forEach { et ->
             et.setOnTouchListener { v, event ->
@@ -378,15 +470,19 @@ class FloatingOverlayService : Service() {
         }
 
         fun applyNow(closeAfter: Boolean) {
+            val cfg = PresetRepository.activeConfig
             setQuickPopupFocusable(false, null)
             cfg.burst.count = (etCount.text.toString().toIntOrNull() ?: cfg.burst.count).coerceIn(1, 10000)
             cfg.burst.delayMs = (etDelay.text.toString().toLongOrNull() ?: cfg.burst.delayMs).coerceAtLeast(0L)
             cfg.stopCondition.mode = selectedStopMode
             val stopVal = etStopValue.text.toString().toLongOrNull()
-            if (selectedStopMode == StopConditionType.CYCLES && stopVal != null) {
-                cfg.stopCondition.maxCycles = stopVal.toInt().coerceAtLeast(1)
-            } else if (selectedStopMode == StopConditionType.DURATION && stopVal != null) {
-                cfg.stopCondition.durationSeconds = stopVal.coerceAtLeast(1L)
+            when {
+                selectedStopMode == StopConditionType.CYCLES && stopVal != null ->
+                    cfg.stopCondition.maxCycles = stopVal.toInt().coerceAtLeast(1)
+                selectedStopMode == StopConditionType.DURATION && stopVal != null ->
+                    cfg.stopCondition.durationSeconds = stopVal.coerceAtLeast(1L)
+                selectedStopMode == StopConditionType.MAX_CLICKS && stopVal != null ->
+                    cfg.stopCondition.maxClicks = stopVal.toInt().coerceAtLeast(1)
             }
             PresetRepository.updateConfig(cfg, this)
             updateBurstBadge()
@@ -397,6 +493,18 @@ class FloatingOverlayService : Service() {
                     "Đã áp dụng: Burst ${cfg.burst.count}x • ${cfg.burst.delayMs}ms",
                     Toast.LENGTH_SHORT
                 ).show()
+            }
+        }
+
+        val profileSwitchers = listOf(btnProfile1 to 0, btnProfile2 to 1, btnProfile3 to 2)
+        profileSwitchers.forEach { (chip, idx) ->
+            chip.setOnClickListener {
+                setQuickPopupFocusable(false, null)
+                PresetRepository.switchProfile(idx, this)
+                bindActiveConfigToPopup()
+                rebuildTargetOverlays()
+                updateBurstBadge()
+                Toast.makeText(this, "Đã chuyển sang Profile P${idx + 1}", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -414,13 +522,13 @@ class FloatingOverlayService : Service() {
         }
 
         btnDelayMinus5.setOnClickListener {
-            val cur = etDelay.text.toString().toLongOrNull() ?: cfg.burst.delayMs
+            val cur = etDelay.text.toString().toLongOrNull() ?: PresetRepository.activeConfig.burst.delayMs
             val next = (cur - 5L).coerceAtLeast(0L)
             etDelay.setText(next.toString())
             applyNow(false)
         }
         btnDelayPlus5.setOnClickListener {
-            val cur = etDelay.text.toString().toLongOrNull() ?: cfg.burst.delayMs
+            val cur = etDelay.text.toString().toLongOrNull() ?: PresetRepository.activeConfig.burst.delayMs
             val next = cur + 5L
             etDelay.setText(next.toString())
             applyNow(false)
@@ -437,6 +545,10 @@ class FloatingOverlayService : Service() {
         btnStopDuration.setOnClickListener {
             setQuickPopupFocusable(false, null)
             updateStopModeChips(StopConditionType.DURATION)
+        }
+        btnStopClicks.setOnClickListener {
+            setQuickPopupFocusable(false, null)
+            updateStopModeChips(StopConditionType.MAX_CLICKS)
         }
 
         btnApply.setOnClickListener { applyNow(true) }
@@ -660,7 +772,9 @@ class FloatingOverlayService : Service() {
         val passThrough = isAutoRunning || isTargetsLocked
         val targetAlpha = if (isAutoRunning) RUNNING_TARGET_ALPHA else 1.0f
 
-        targetViews.forEach { (_, markerView) ->
+        swipeArrowView?.alpha = targetAlpha
+
+        (targetViews + swipeEndViews).forEach { (_, markerView) ->
             markerView.alpha = targetAlpha
             val lp = markerView.layoutParams as WindowManager.LayoutParams
             lp.flags = if (passThrough) {
@@ -672,13 +786,34 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    // --------------------------------------------------------- Target Overlays CRUD
+    // --------------------------------------------------------- Target Overlays CRUD + Swipe B-Markers
+    private fun clearTargetOverlays() {
+        targetViews.forEach { (_, v) -> runCatching { windowManager.removeView(v) } }
+        targetViews.clear()
+        swipeEndViews.forEach { (_, v) -> runCatching { windowManager.removeView(v) } }
+        swipeEndViews.clear()
+    }
+
+    private fun rebuildTargetOverlays() {
+        clearTargetOverlays()
+        syncTargetsFromConfig()
+        if (isHiddenByWhitelist) {
+            applyWhitelistVisibility(false)
+        }
+    }
+
     private fun syncTargetsFromConfig() {
         val cfg = PresetRepository.activeConfig
         if (cfg.targets.isEmpty()) {
             cfg.targets.add(TargetPoint(id = 1, x = 500f, y = 900f))
         }
-        cfg.targets.forEach { point -> attachTargetMarkerView(point) }
+        cfg.targets.forEach { point ->
+            attachTargetMarkerView(point)
+            if (point.action == ActionType.SWIPE) {
+                attachSwipeEndMarkerView(point)
+            }
+        }
+        refreshSwipeArrows()
         applyTargetOverlayStates()
     }
 
@@ -694,6 +829,10 @@ class FloatingOverlayService : Service() {
         cfg.targets.add(point)
         PresetRepository.saveDefault(this)
         attachTargetMarkerView(point)
+        if (point.action == ActionType.SWIPE) {
+            attachSwipeEndMarkerView(point)
+        }
+        refreshSwipeArrows()
         applyTargetOverlayStates()
     }
 
@@ -701,8 +840,10 @@ class FloatingOverlayService : Service() {
         if (targetViews.isEmpty()) return
         val (point, view) = targetViews.removeAt(targetViews.lastIndex)
         runCatching { windowManager.removeView(view) }
+        removeSwipeEndViewFor(point)
         PresetRepository.activeConfig.targets.remove(point)
         PresetRepository.saveDefault(this)
+        refreshSwipeArrows()
     }
 
     private fun removeSpecificTarget(point: TargetPoint) {
@@ -710,20 +851,36 @@ class FloatingOverlayService : Service() {
         if (idx < 0) return
         val (_, view) = targetViews.removeAt(idx)
         runCatching { windowManager.removeView(view) }
+        removeSwipeEndViewFor(point)
         PresetRepository.activeConfig.targets.remove(point)
         // Đánh lại số thứ tự 1, 2, 3... cho các tâm ngắm còn lại
         targetViews.forEachIndexed { i, (pt, markerView) ->
             pt.id = i + 1
             markerView.findViewById<TextView>(R.id.tvTargetIndex)?.text = pt.id.toString()
         }
+        swipeEndViews.forEach { (pt, endView) ->
+            (endView as? TextView)?.text = "${pt.id}B"
+        }
         PresetRepository.saveDefault(this)
+        refreshSwipeArrows()
+    }
+
+    private fun removeSwipeEndViewFor(point: TargetPoint) {
+        val iter = swipeEndViews.iterator()
+        while (iter.hasNext()) {
+            val (pt, view) = iter.next()
+            if (pt === point) {
+                runCatching { windowManager.removeView(view) }
+                iter.remove()
+            }
+        }
     }
 
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
     private fun attachTargetMarkerView(point: TargetPoint) {
         val markerView = LayoutInflater.from(this).inflate(R.layout.view_target_marker, null)
         val tvIndex = markerView.findViewById<TextView>(R.id.tvTargetIndex)
-        tvIndex.text = point.id.toString()
+        tvIndex.text = if (point.action == ActionType.SWIPE) "${point.id}A" else point.id.toString()
 
         // Ép cứng kích thước 48dp x 48dp trên WindowManager để tâm ngắm luôn tròn tuyệt đối
         val targetSizePx = (TARGET_SIZE_DP * resources.displayMetrics.density).toInt()
@@ -769,6 +926,90 @@ class FloatingOverlayService : Service() {
                         runCatching { windowManager.updateViewLayout(markerView, params) }
                         point.x = (params.x + halfSizePx).toFloat()
                         point.y = (params.y + halfSizePx).toFloat()
+                        if (point.action == ActionType.SWIPE) {
+                            refreshSwipeArrows()
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (moved) {
+                        PresetRepository.saveDefault(this)
+                        refreshSwipeArrows()
+                    } else {
+                        showTargetEditDialog(point)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        targetViews.add(point to markerView)
+        windowManager.addView(markerView, params)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachSwipeEndMarkerView(point: TargetPoint) {
+        val density = resources.displayMetrics.density
+        val sizePx = (SWIPE_END_SIZE_DP * density).toInt()
+        val halfPx = sizePx / 2
+
+        val badge = TextView(this).apply {
+            text = "${point.id}B"
+            gravity = Gravity.CENTER
+            textSize = 11f
+            setTextColor(Color.parseColor("#0F172A"))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#F59E0B"))
+                setStroke((2f * density).toInt(), Color.WHITE)
+            }
+        }
+
+        val params = WindowManager.LayoutParams(
+            sizePx,
+            sizePx,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (point.x + point.swipeDx - halfPx).toInt().coerceAtLeast(0)
+            y = (point.y + point.swipeDy - halfPx).toInt().coerceAtLeast(0)
+        }
+
+        var initX = 0
+        var initY = 0
+        var downX = 0f
+        var downY = 0f
+        var moved = false
+
+        badge.setOnTouchListener { _, event ->
+            if (isTargetsLocked || isAutoRunning) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    initX = params.x
+                    initY = params.y
+                    downX = event.rawX
+                    downY = event.rawY
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downX).toInt()
+                    val dy = (event.rawY - downY).toInt()
+                    if (!moved && (abs(dx) >= DRAG_THRESHOLD_PX || abs(dy) >= DRAG_THRESHOLD_PX)) {
+                        moved = true
+                    }
+                    if (moved) {
+                        params.x = initX + dx
+                        params.y = initY + dy
+                        runCatching { windowManager.updateViewLayout(badge, params) }
+                        point.swipeDx = (params.x + halfPx) - point.x
+                        point.swipeDy = (params.y + halfPx) - point.y
+                        refreshSwipeArrows()
                     }
                     true
                 }
@@ -784,8 +1025,8 @@ class FloatingOverlayService : Service() {
             }
         }
 
-        targetViews.add(point to markerView)
-        windowManager.addView(markerView, params)
+        swipeEndViews.add(point to badge)
+        windowManager.addView(badge, params)
     }
 
     @SuppressLint("InflateParams")
@@ -828,6 +1069,7 @@ class FloatingOverlayService : Service() {
                 point.swipeDurationMs = etSwipeDur.text.toString().toLongOrNull() ?: point.swipeDurationMs
                 point.normalized()
                 PresetRepository.saveDefault(this)
+                rebuildTargetOverlays()
             }
             .setNeutralButton("Xóa điểm") { _, _ ->
                 removeSpecificTarget(point)
@@ -845,13 +1087,15 @@ class FloatingOverlayService : Service() {
         floatingBarView = null
         miniBubbleView?.let { runCatching { windowManager.removeView(it) } }
         miniBubbleView = null
-        targetViews.forEach { (_, v) -> runCatching { windowManager.removeView(v) } }
-        targetViews.clear()
+        clearTargetOverlays()
+        swipeArrowView?.let { runCatching { windowManager.removeView(it) } }
+        swipeArrowView = null
     }
 
     companion object {
         private const val NOTIFICATION_ID = 1042
         private const val TARGET_SIZE_DP = 48
+        private const val SWIPE_END_SIZE_DP = 36
         private const val MINI_BUBBLE_SIZE_DP = 40
         private const val MINI_BUBBLE_LONG_PRESS_MS = 450L
         private const val RUNNING_TARGET_ALPHA = 0.25f

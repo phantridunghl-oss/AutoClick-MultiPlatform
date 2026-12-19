@@ -18,7 +18,7 @@ from .win32_input import Win32InputBackend, precise_sleep
 
 
 class ClickEngine:
-    """High-performance multi-mode AutoClick engine with Burst, Single, Multi-Target & Anti-Detection."""
+    """High-performance multi-mode AutoClick engine with Hybrid Macro, Window Lock & Anti-Detection."""
 
     def __init__(
         self,
@@ -97,6 +97,29 @@ class ClickEngine:
             return cycles_done >= stop_cfg.max_cycles
         if stop_cfg.mode == StopConditionType.DURATION.value:
             return (time.perf_counter() - start_time) >= stop_cfg.duration_seconds
+        if stop_cfg.mode == StopConditionType.MAX_CLICKS.value:
+            return self._total_clicks >= stop_cfg.max_clicks
+        return False
+
+    def _is_target_window_active(self, config: AppConfig) -> bool:
+        lock_cfg = config.window_lock
+        if not lock_cfg.enabled or not lock_cfg.window_title.strip():
+            return True
+        getter = getattr(self.backend, "get_foreground_window_title", None)
+        if getter is None:
+            return True
+        current_title = getter() or ""
+        return lock_cfg.window_title.strip().lower() in current_title.lower()
+
+    def _wait_for_target_window(self, config: AppConfig, resume_status: str) -> bool:
+        if self._is_target_window_active(config):
+            return True
+        self._emit_state(True, f"⏸ Tạm dừng (đợi cửa sổ: {config.window_lock.window_title})")
+        while not self._stop_event.is_set():
+            if self._is_target_window_active(config):
+                self._emit_state(True, resume_status)
+                return True
+            precise_sleep(0.15, self._stop_event.is_set)
         return False
 
     def _perform_action(
@@ -107,6 +130,8 @@ class ClickEngine:
         hold_ms: int = 300,
         swipe_end: Optional[Tuple[int, int]] = None,
         swipe_duration_ms: int = 250,
+        key_name: str = "Space",
+        scroll_amount: int = 3,
     ) -> None:
         if action == ActionType.DOUBLE_CLICK.value:
             self.backend.double_click(button=button, pos=pos)
@@ -126,6 +151,12 @@ class ClickEngine:
                 button=button,
                 stop_checker=self._stop_event.is_set,
             )
+        elif action == ActionType.KEY_PRESS.value:
+            self.backend.key_press(key_name=key_name)
+        elif action == ActionType.SCROLL_UP.value:
+            self.backend.scroll(direction="up", amount=scroll_amount, pos=pos)
+        elif action == ActionType.SCROLL_DOWN.value:
+            self.backend.scroll(direction="down", amount=scroll_amount, pos=pos)
         else:
             self.backend.click(button=button, pos=pos)
 
@@ -205,11 +236,14 @@ class ClickEngine:
         burst = config.burst
         anti = config.anti_detection
         count = max(1, min(10000, burst.count))
-        self._emit_state(True, f"Đang chạy Burst {count}x...")
+        resume_status = f"Đang chạy Burst {count}x..."
+        self._emit_state(True, resume_status)
         try:
             base_pos = (burst.fixed_x, burst.fixed_y) if burst.use_fixed_pos else None
             for i in range(count):
                 if self._stop_event.is_set():
+                    break
+                if not self._wait_for_target_window(config, resume_status):
                     break
                 pos = self._apply_pos_jitter(base_pos, anti)
                 self._perform_action(action=burst.action, button=burst.button, pos=pos)
@@ -226,10 +260,13 @@ class ClickEngine:
     def _run_hold_burst_worker(self, config: AppConfig) -> None:
         burst = config.burst
         anti = config.anti_detection
-        self._emit_state(True, "Hold-to-Auto đang chạy...")
+        resume_status = "Hold-to-Auto đang chạy..."
+        self._emit_state(True, resume_status)
         try:
             base_pos = (burst.fixed_x, burst.fixed_y) if burst.use_fixed_pos else None
             while not self._stop_event.is_set():
+                if not self._wait_for_target_window(config, resume_status):
+                    break
                 pos = self._apply_pos_jitter(base_pos, anti)
                 self._perform_action(action=burst.action, button=burst.button, pos=pos)
                 if self._total_clicks % 5 == 0:
@@ -245,10 +282,13 @@ class ClickEngine:
         stop_cfg = config.stop_condition
         anti = config.anti_detection
         start_time = time.perf_counter()
-        self._emit_state(True, "Đang chạy Single Target...")
+        resume_status = "Đang chạy Single Target..."
+        self._emit_state(True, resume_status)
         try:
             base_pos = None if single.use_current_pos else (single.x, single.y)
             while not self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
+                if not self._wait_for_target_window(config, resume_status):
+                    break
                 pos = self._apply_pos_jitter(base_pos, anti)
                 self._perform_action(
                     action=single.action,
@@ -273,23 +313,42 @@ class ClickEngine:
         stop_cfg = config.stop_condition
         anti = config.anti_detection
         start_time = time.perf_counter()
-        self._emit_state(True, f"Đang chạy kịch bản ({len(targets)} điểm)...")
+        resume_status = f"Đang chạy kịch bản ({len(targets)} điểm)..."
+        self._emit_state(True, resume_status)
         try:
             while not self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
                 for point in targets:
                     if self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
                         break
-                    self._execute_target_point(point, anti)
+                    if not self._wait_for_target_window(config, resume_status):
+                        return
+                    self._execute_target_point(config, point, anti, stop_cfg, start_time, resume_status)
                 self._completed_cycles += 1
                 self._emit_stats()
         finally:
             self._emit_state(False, f"Đã dừng ({self._completed_cycles} chu kỳ, {self._total_clicks} clicks)")
 
-    def _execute_target_point(self, point: TargetPoint, anti: AntiDetectionConfig) -> None:
+    def _execute_target_point(
+        self,
+        config: AppConfig,
+        point: TargetPoint,
+        anti: AntiDetectionConfig,
+        stop_cfg: Optional[StopCondition] = None,
+        start_time: float = 0.0,
+        resume_status: str = "Đang chạy kịch bản...",
+    ) -> None:
         for _ in range(max(1, point.repeats)):
+            if stop_cfg is not None and self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
+                return
             if self._stop_event.is_set():
                 return
-            start_pos = self._apply_pos_jitter((point.x, point.y), anti)
+            if not self._wait_for_target_window(config, resume_status):
+                return
+            start_pos = (
+                None
+                if point.action == ActionType.KEY_PRESS.value
+                else self._apply_pos_jitter((point.x, point.y), anti)
+            )
             end_pos = (
                 self._apply_pos_jitter((point.swipe_end_x, point.swipe_end_y), anti)
                 if point.action == ActionType.SWIPE.value
@@ -302,6 +361,8 @@ class ClickEngine:
                 hold_ms=point.hold_ms,
                 swipe_end=end_pos,
                 swipe_duration_ms=point.swipe_duration_ms,
+                key_name=point.key_name,
+                scroll_amount=point.scroll_amount,
             )
             self._emit_stats()
             delay_s = self._apply_time_jitter_sec(point.delay_ms, anti)
