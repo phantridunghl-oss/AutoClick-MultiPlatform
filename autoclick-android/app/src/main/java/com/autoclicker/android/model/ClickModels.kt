@@ -35,7 +35,7 @@ data class TargetPoint(
 }
 
 data class BurstConfig(
-    var count: Int = 50,
+    var count: Int = 100,
     var delayMs: Long = 10L
 ) {
     fun normalized(): BurstConfig {
