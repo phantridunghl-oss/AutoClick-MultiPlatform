@@ -16,18 +16,49 @@ SUPPORTED_HOTKEYS = [
 ]
 
 
+_MODIFIER_ALIASES = {
+    "CTRL_L": "CTRL", "CTRL_R": "CTRL", "CONTROL": "CTRL",
+    "ALT_L": "ALT", "ALT_R": "ALT", "ALT_GR": "ALT",
+    "SHIFT_L": "SHIFT", "SHIFT_R": "SHIFT",
+    "CMD_L": "WIN", "CMD_R": "WIN", "CMD": "WIN",
+}
+
+
 def _normalize_key_name(key) -> str:
     if key is None:
         return ""
     if hasattr(key, "name") and key.name:
-        return key.name.upper()
-    if hasattr(key, "char") and key.char:
-        return key.char.upper()
-    return str(key).upper()
+        name = key.name.upper()
+    elif hasattr(key, "char") and key.char:
+        name = key.char.upper()
+    else:
+        name = str(key).upper()
+    return _MODIFIER_ALIASES.get(name, name)
+
+
+def format_binding_label(name: str) -> str:
+    """Human readable label for a stored binding, e.g. MOUSE4 -> 'Mouse 4'."""
+    n = (name or "").strip().upper()
+    if not n:
+        return "Chưa gán"
+    if n.startswith("MOUSE") and n[5:].isdigit():
+        return f"Mouse {n[5:]}"
+    if n == "MIDDLE":
+        return "Chuột giữa"
+    if n == "SPACE":
+        return "Space"
+    return n
 
 
 def _is_ctrl_key(name: str) -> bool:
     return name in ("CTRL", "CTRL_L", "CTRL_R", "CONTROL")
+
+
+def _canon(name: str) -> str:
+    n = (name or "").strip().upper().replace(" ", "")
+    if n.startswith("MOUSE") and n[5:].isdigit():
+        return n
+    return _MODIFIER_ALIASES.get(n, n)
 
 
 def _extract_profile_index(key) -> Optional[int]:
@@ -58,8 +89,14 @@ class HotkeyManager:
         on_trigger_press: Optional[Callable[[], None]] = None,
         on_trigger_release: Optional[Callable[[], None]] = None,
         on_profile_hotkey: Optional[Callable[[int], None]] = None,
+        burst_hotkey: str = "",
+        on_burst_press: Optional[Callable[[], None]] = None,
     ) -> None:
-        self._hotkey = hotkey.upper()
+        self._hotkey = _canon(hotkey)
+        self._burst_hotkey = _canon(burst_hotkey)
+        self.on_burst_press = on_burst_press
+        self._bind_callback: Optional[Callable[[str], None]] = None
+        self._swallow: Optional[str] = None
         self.on_trigger_press = on_trigger_press
         self.on_trigger_release = on_trigger_release
         self.on_profile_hotkey = on_profile_hotkey
@@ -73,8 +110,36 @@ class HotkeyManager:
 
     def set_hotkey(self, hotkey: str) -> None:
         with self._lock:
-            self._hotkey = hotkey.upper()
+            self._hotkey = _canon(hotkey)
             self._is_pressed = False
+
+    def set_burst_hotkey(self, hotkey: str) -> None:
+        with self._lock:
+            self._burst_hotkey = _canon(hotkey)
+
+    def request_bind(self, callback: Callable[[str], None]) -> None:
+        """Capture the next key / mouse button (except left click). Triggers are suspended meanwhile."""
+        with self._lock:
+            self._bind_callback = callback
+            self._is_pressed = False
+
+    def cancel_bind(self) -> None:
+        with self._lock:
+            self._bind_callback = None
+
+    @property
+    def is_binding(self) -> bool:
+        return self._bind_callback is not None
+
+    def _try_capture(self, name: str) -> bool:
+        with self._lock:
+            cb = self._bind_callback
+            if cb is None:
+                return False
+            self._bind_callback = None
+            self._swallow = name
+        cb(name)
+        return True
 
     def request_pick_location(self, callback: Callable[[int, int], None]) -> None:
         """Capture the next left mouse click anywhere on screen and return (x, y)."""
@@ -116,6 +181,11 @@ class HotkeyManager:
 
     def _handle_key_press(self, key) -> None:
         name = _normalize_key_name(key)
+        if self._try_capture(name):
+            return
+        with self._lock:
+            if self._swallow == name:
+                return
         if _is_ctrl_key(name):
             with self._lock:
                 self._ctrl_pressed = True
@@ -131,14 +201,26 @@ class HotkeyManager:
                 return
 
         with self._lock:
-            if name != self._hotkey or self._is_pressed:
+            is_burst = bool(self._burst_hotkey) and name == self._burst_hotkey and name != self._hotkey
+            if is_burst:
+                burst_cb = self.on_burst_press
+            elif name != self._hotkey or self._is_pressed:
                 return
-            self._is_pressed = True
+            else:
+                self._is_pressed = True
+        if is_burst:
+            if burst_cb:
+                burst_cb()
+            return
         if self.on_trigger_press:
             self.on_trigger_press()
 
     def _handle_key_release(self, key) -> None:
         name = _normalize_key_name(key)
+        with self._lock:
+            if self._swallow == name:
+                self._swallow = None
+                return
         if _is_ctrl_key(name):
             with self._lock:
                 self._ctrl_pressed = False
@@ -152,6 +234,16 @@ class HotkeyManager:
             self.on_trigger_release()
 
     def _handle_mouse_click(self, x: int, y: int, button, pressed: bool) -> None:
+        btn_name = _normalize_mouse_button(button)
+        if pressed and btn_name != "LEFT" and self._try_capture(btn_name):
+            return
+        with self._lock:
+            if self._swallow == btn_name:
+                if not pressed:
+                    self._swallow = None
+                return
+            if self._bind_callback is not None:
+                return
         # Handle Pick Location mode first
         if pressed and getattr(button, "name", "") == "left":
             cb = None
@@ -163,11 +255,12 @@ class HotkeyManager:
                 cb(int(x), int(y))
                 return
 
-        btn_name = _normalize_mouse_button(button)
         with self._lock:
-            if btn_name != self._hotkey:
+            if pressed and self._burst_hotkey and btn_name == self._burst_hotkey and btn_name != self._hotkey:
+                action = self.on_burst_press
+            elif btn_name != self._hotkey:
                 return
-            if pressed and not self._is_pressed:
+            elif pressed and not self._is_pressed:
                 self._is_pressed = True
                 action = self.on_trigger_press
             elif not pressed and self._is_pressed:

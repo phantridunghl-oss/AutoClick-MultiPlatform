@@ -20,7 +20,7 @@ from core.profiles import ProfileManager
 from core.updater import APP_VERSION, check_latest_release, download_and_launch_update
 from ui.mini_bar import MiniFloatingBar
 from ui.overlay import TargetOverlayManager
-from core.hotkey_manager import SUPPORTED_HOTKEYS, HotkeyManager
+from core.hotkey_manager import HotkeyManager, format_binding_label
 from core.models import (
     ActionType,
     AppConfig,
@@ -224,6 +224,8 @@ class AutoClickerApp(ctk.CTk):
             hotkey=self.config_data.hotkey,
             on_trigger_press=self._on_hotkey_press,
             on_trigger_release=self._on_hotkey_release,
+            burst_hotkey=self.config_data.burst_hotkey,
+            on_burst_press=lambda: self.after(0, self._fire_burst_now),
             on_profile_hotkey=lambda idx: self.after(0, lambda i=idx: self._switch_profile_by_index(i)),
         )
 
@@ -346,10 +348,22 @@ class AutoClickerApp(ctk.CTk):
         ctrl_bar.pack(fill="x", padx=12, pady=4)
 
         ctk.CTkLabel(ctrl_bar, text="Phím tắt:").pack(side="left", padx=(10, 4), pady=8)
-        self.cmb_hotkey = ctk.CTkOptionMenu(
-            ctrl_bar, values=SUPPORTED_HOTKEYS, width=100, command=self._on_hotkey_changed
+        self._hotkey_value = "F6"
+        self._burst_hotkey_value = ""
+        self._binding_target: Optional[str] = None
+        self._bind_default_color = None
+        self.btn_hotkey = ctk.CTkButton(
+            ctrl_bar, text="[  F6  ]", width=110, fg_color="#334155", hover_color="#475569",
+            command=lambda: self._begin_bind("main"),
         )
-        self.cmb_hotkey.pack(side="left", padx=4)
+        self.btn_hotkey.pack(side="left", padx=4)
+        self._bind_default_color = "#334155"
+        ctk.CTkLabel(ctrl_bar, text="Burst:").pack(side="left", padx=(4, 2))
+        self.btn_burst_hotkey = ctk.CTkButton(
+            ctrl_bar, text="[ Chưa gán ]", width=90, height=26, fg_color="#334155", hover_color="#475569",
+            command=lambda: self._begin_bind("burst"),
+        )
+        self.btn_burst_hotkey.pack(side="left", padx=2)
 
         self.btn_start_stop = ctk.CTkButton(
             ctrl_bar,
@@ -657,7 +671,8 @@ class AutoClickerApp(ctk.CTk):
     def _collect_config_from_ui(self) -> AppConfig:
         cfg = self.config_data
         cfg.active_mode = self._current_tab_mode()
-        cfg.hotkey = self.cmb_hotkey.get()
+        cfg.hotkey = self._hotkey_value
+        cfg.burst_hotkey = self._burst_hotkey_value
         cfg.always_on_top = bool(self.sw_topmost.get())
         cfg.show_target_overlay = bool(self.sw_target_overlay.get())
 
@@ -705,7 +720,9 @@ class AutoClickerApp(ctk.CTk):
 
     def _apply_config_to_ui(self) -> None:
         cfg = self.config_data
-        self.cmb_hotkey.set(cfg.hotkey if cfg.hotkey in SUPPORTED_HOTKEYS else "F6")
+        self._hotkey_value = cfg.hotkey or "F6"
+        self._burst_hotkey_value = cfg.burst_hotkey or ""
+        self._refresh_bind_buttons()
         if cfg.always_on_top:
             self.sw_topmost.select()
         else:
@@ -880,10 +897,40 @@ class AutoClickerApp(ctk.CTk):
         self._request_pick_location(_cb)
 
     # ------------------------------------------------------------ Engine & Hotkeys
-    def _on_hotkey_changed(self, value: str) -> None:
-        self.config_data.hotkey = value
-        self.hotkeys.set_hotkey(value)
+    def _refresh_bind_buttons(self) -> None:
+        self.btn_hotkey.configure(
+            text=f"[  {format_binding_label(self._hotkey_value)}  ]", fg_color=self._bind_default_color
+        )
+        self.btn_burst_hotkey.configure(
+            text=f"[ {format_binding_label(self._burst_hotkey_value)} ]", fg_color=self._bind_default_color
+        )
         self._update_start_button_label()
+
+    def _begin_bind(self, target: str) -> None:
+        if self.engine.is_running:
+            self.engine.stop()
+        self._binding_target = target
+        btn = self.btn_hotkey if target == "main" else self.btn_burst_hotkey
+        btn.configure(text="Đang chờ bấm phím / nút chuột...", fg_color="#F59E0B")
+        self.hotkeys.request_bind(lambda name, t=target: self.after(0, lambda: self._finish_bind(t, name)))
+
+    def _finish_bind(self, target: str, name: str) -> None:
+        self._binding_target = None
+        if target == "main":
+            self._hotkey_value = name
+            self.config_data.hotkey = name
+            self.hotkeys.set_hotkey(name)
+        else:
+            self._burst_hotkey_value = name
+            self.config_data.burst_hotkey = name
+            self.hotkeys.set_burst_hotkey(name)
+        self._refresh_bind_buttons()
+        try:
+            cfg = self._collect_config_from_ui()
+            self.config_data = cfg
+            self.profile_mgr.save_profile(self.profile_mgr.get_active_name(), cfg)
+        except Exception:
+            pass
 
     def _on_hotkey_press(self) -> None:
         self.after(0, self._handle_hotkey_press_ui)
@@ -954,7 +1001,7 @@ class AutoClickerApp(ctk.CTk):
 
     def _update_start_button_label(self, running: Optional[bool] = None) -> None:
         is_run = self.engine.is_running if running is None else running
-        hk = self.cmb_hotkey.get()
+        hk = format_binding_label(self._hotkey_value)
         if is_run:
             self.btn_start_stop.configure(
                 text=f"■ Dừng ({hk})", fg_color="#dc2626", hover_color="#b91c1c"
@@ -1036,6 +1083,7 @@ class AutoClickerApp(ctk.CTk):
             self.config_data = self.profile_mgr.switch_to(name)
             self._apply_config_to_ui()
             self.hotkeys.set_hotkey(self.config_data.hotkey)
+            self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
             self._sync_mini_bar()
             self.lbl_status.configure(text=f"Đã chuyển sang profile: {name}")
         except Exception as exc:
@@ -1050,6 +1098,7 @@ class AutoClickerApp(ctk.CTk):
         self._refresh_profile_selector()
         self._apply_config_to_ui()
         self.hotkeys.set_hotkey(self.config_data.hotkey)
+        self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
         self.lbl_status.configure(text=f"Profile #{index + 1}: {name}")
 
     def _save_current_profile(self) -> None:
@@ -1096,6 +1145,7 @@ class AutoClickerApp(ctk.CTk):
             self._refresh_profile_selector()
             self._apply_config_to_ui()
             self.hotkeys.set_hotkey(self.config_data.hotkey)
+            self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
             self.lbl_status.configure(text=f"Đã xóa '{cur}', đang dùng '{next_name}'")
         except Exception as exc:
             messagebox.showwarning("Profile", str(exc))
@@ -1134,6 +1184,7 @@ class AutoClickerApp(ctk.CTk):
             self.config_data = AppConfig.load_json(path)
             self._apply_config_to_ui()
             self.hotkeys.set_hotkey(self.config_data.hotkey)
+            self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
             self.lbl_status.configure(text=f"Đã tải preset: {path}")
         except Exception as exc:
             messagebox.showerror("Lỗi tải Preset", str(exc))
