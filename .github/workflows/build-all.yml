@@ -33,10 +33,10 @@ jobs:
         working-directory: autoclick-windows
         run: python -m unittest discover -s tests -v
 
-      - name: Build single-file executable with PyInstaller
-        working-directory: autoclick-windows
+      - name: Build portable directory with PyInstaller (--onedir)
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed `
+          pyinstaller --noconfirm --clean --onedir --windowed `
+            --paths autoclick-windows `
             --collect-all customtkinter `
             --collect-all pynput `
             --hidden-import=PIL._tkinter_finder `
@@ -44,13 +44,16 @@ jobs:
             --hidden-import=pynput.mouse._win32 `
             --hidden-import=pystray._win32 `
             --name AutoClicker-Win `
-            main.py
+            autoclick-windows/main.py
+
+      - name: Package AutoClicker-Win-Portable.zip
+        run: Compress-Archive -Path dist/AutoClicker-Win -DestinationPath AutoClicker-Win-Portable.zip -Force
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AutoClicker-Win
-          path: autoclick-windows/dist/AutoClicker-Win.exe
+          name: AutoClicker-Win-Portable
+          path: AutoClicker-Win-Portable.zip
           if-no-files-found: error
 
   build-android:
@@ -121,7 +124,7 @@ jobs:
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
-          name: AutoClicker-Win
+          name: AutoClicker-Win-Portable
           path: release-assets
 
       - name: Download Android artifact
@@ -134,7 +137,7 @@ jobs:
         id: meta
         run: |
           VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' autoclick-android/app/build.gradle.kts | head -n 1)
-          VER="${VER:-1.2.2}"
+          VER="${VER:-1.2.3}"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
           ls -la release-assets
@@ -147,5 +150,5 @@ jobs:
           generate_release_notes: true
           make_latest: true
           files: |
-            release-assets/AutoClicker-Win.exe
+            release-assets/AutoClicker-Win-Portable.zip
             release-assets/AutoClicker-Android.apk
