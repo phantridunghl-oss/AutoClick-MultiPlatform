@@ -14,6 +14,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -24,8 +26,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -123,6 +124,53 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachOverlayDragListener(
+        handleView: View,
+        overlayRoot: View,
+        overlayParams: WindowManager.LayoutParams,
+        onTap: (() -> Unit)? = null
+    ) {
+        var initialX = 0
+        var initialY = 0
+        var downX = 0f
+        var downY = 0f
+        var moved = false
+
+        handleView.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = overlayParams.x
+                    initialY = overlayParams.y
+                    downX = event.rawX
+                    downY = event.rawY
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downX).toInt()
+                    val dy = (event.rawY - downY).toInt()
+                    if (!moved && (abs(dx) >= DRAG_THRESHOLD_PX || abs(dy) >= DRAG_THRESHOLD_PX)) {
+                        moved = true
+                    }
+                    if (moved) {
+                        overlayParams.x = initialX + dx
+                        overlayParams.y = initialY + dy
+                        runCatching { windowManager.updateViewLayout(overlayRoot, overlayParams) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        onTap?.invoke()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
     private fun setupFloatingBar() {
         val inflater = LayoutInflater.from(this)
@@ -142,6 +190,7 @@ class FloatingOverlayService : Service() {
         }
         floatingBarParams = params
 
+        val floatingRoot = view.findViewById<LinearLayout>(R.id.floatingRoot)
         val btnCollapse = view.findViewById<TextView>(R.id.btnCollapse)
         controlsContainer = view.findViewById(R.id.controlsContainer)
         tvPlayPause = view.findViewById(R.id.btnPlayPause)
@@ -153,43 +202,12 @@ class FloatingOverlayService : Service() {
         val btnMinimize = view.findViewById<TextView>(R.id.btnMinimize)
         val btnClose = view.findViewById<TextView>(R.id.btnCloseOverlay)
 
-        // Drag floating bar via collapse handle
-        var initialX = 0
-        var initialY = 0
-        var downX = 0f
-        var downY = 0f
-        var moved = false
-
-        btnCollapse.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    downX = event.rawX
-                    downY = event.rawY
-                    moved = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downX).toInt()
-                    val dy = (event.rawY - downY).toInt()
-                    if (abs(dx) > 8 || abs(dy) > 8) {
-                        moved = true
-                        params.x = initialX + dx
-                        params.y = initialY + dy
-                        windowManager.updateViewLayout(view, params)
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        isCollapsed = !isCollapsed
-                        controlsContainer?.visibility = if (isCollapsed) View.GONE else View.VISIBLE
-                    }
-                    true
-                }
-                else -> false
-            }
+        // Gắn kéo thả mượt lên cả khung nền LinearLayout gốc lẫn nút tay nắm trên cùng (☰)
+        attachOverlayDragListener(floatingRoot, view, params, onTap = null)
+        controlsContainer?.let { attachOverlayDragListener(it, view, params, onTap = null) }
+        attachOverlayDragListener(btnCollapse, view, params) {
+            isCollapsed = !isCollapsed
+            controlsContainer?.visibility = if (isCollapsed) View.GONE else View.VISIBLE
         }
 
         tvPlayPause?.setOnClickListener { togglePlayPause() }
@@ -226,18 +244,29 @@ class FloatingOverlayService : Service() {
         val view = LayoutInflater.from(this).inflate(R.layout.view_quick_settings_popup, null)
         quickSettingsView = view
 
-        // Bắt đầu với FLAG_NOT_FOCUSABLE để không chiếm quyền điều khiển game
+        val dm = resources.displayMetrics
+        val popupWidthPx = minOf(
+            (QUICK_POPUP_WIDTH_DP * dm.density).toInt(),
+            (dm.widthPixels - 24).coerceAtLeast(1)
+        )
+        val maxScrollHeightPx = (QUICK_POPUP_MAX_HEIGHT_DP * dm.density).toInt()
+
+        // Dùng Gravity.TOP|START để kéo thả mượt, và bật FLAG_NOT_FOCUSABLE động
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            popupWidthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.CENTER
+            gravity = Gravity.TOP or Gravity.START
+            x = ((dm.widthPixels - popupWidthPx) / 2).coerceAtLeast(12)
+            y = (dm.heightPixels / 6).coerceAtLeast(48)
         }
         quickSettingsParams = params
 
+        val header = view.findViewById<LinearLayout>(R.id.quickPopupHeader)
+        val scrollView = view.findViewById<ScrollView>(R.id.quickPopupScroll)
         val btnClose = view.findViewById<TextView>(R.id.btnQuickClose)
         val btn10 = view.findViewById<TextView>(R.id.btnQuickBurst10)
         val btn50 = view.findViewById<TextView>(R.id.btnQuickBurst50)
@@ -246,18 +275,53 @@ class FloatingOverlayService : Service() {
         val btnDelayMinus5 = view.findViewById<TextView>(R.id.btnDelayMinus5)
         val btnDelayPlus5 = view.findViewById<TextView>(R.id.btnDelayPlus5)
         val etDelay = view.findViewById<EditText>(R.id.etQuickBurstDelay)
-        val rgStop = view.findViewById<RadioGroup>(R.id.rgQuickStopMode)
-        val rbInf = view.findViewById<RadioButton>(R.id.rbQuickInfinite)
-        val rbCyc = view.findViewById<RadioButton>(R.id.rbQuickCycles)
-        val rbDur = view.findViewById<RadioButton>(R.id.rbQuickDuration)
+        val btnStopInfinite = view.findViewById<TextView>(R.id.btnStopInfinite)
+        val btnStopCycles = view.findViewById<TextView>(R.id.btnStopCycles)
+        val btnStopDuration = view.findViewById<TextView>(R.id.btnStopDuration)
         val tvStopLabel = view.findViewById<TextView>(R.id.tvQuickStopValueLabel)
         val etStopValue = view.findViewById<EditText>(R.id.etQuickStopValue)
         val btnApply = view.findViewById<TextView>(R.id.btnQuickApply)
 
-        etCount.setText(cfg.burst.count.toString())
-        etDelay.setText(cfg.burst.delayMs.toString())
+        // Kéo thả bảng Cài đặt nhanh bằng thanh tiêu đề trên cùng
+        attachOverlayDragListener(header, view, params, onTap = null)
 
-        fun refreshStopValueField(mode: StopConditionType) {
+        // Giới hạn chiều cao tối đa 420dp cho ScrollView để không tràn màn hình
+        scrollView.post {
+            if (scrollView.height > maxScrollHeightPx) {
+                val lp = scrollView.layoutParams
+                lp.height = maxScrollHeightPx
+                scrollView.layoutParams = lp
+                scrollView.requestLayout()
+            }
+        }
+
+        var selectedStopMode = cfg.stopCondition.mode
+
+        fun updateBurstChipHighlights(countVal: Int?) {
+            val chips = listOf(btn10 to 10, btn50 to 50, btn100 to 100)
+            chips.forEach { (chip, preset) ->
+                val active = countVal == preset
+                chip.setBackgroundResource(
+                    if (active) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
+                )
+                chip.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFF8FAFC.toInt())
+            }
+        }
+
+        fun updateStopModeChips(mode: StopConditionType) {
+            selectedStopMode = mode
+            val mapping = listOf(
+                btnStopInfinite to StopConditionType.INFINITE,
+                btnStopCycles to StopConditionType.CYCLES,
+                btnStopDuration to StopConditionType.DURATION
+            )
+            mapping.forEach { (chip, m) ->
+                val active = m == mode
+                chip.setBackgroundResource(
+                    if (active) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
+                )
+                chip.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFF8FAFC.toInt())
+            }
             when (mode) {
                 StopConditionType.INFINITE -> {
                     tvStopLabel.text = "Không giới hạn"
@@ -280,12 +344,19 @@ class FloatingOverlayService : Service() {
             }
         }
 
-        when (cfg.stopCondition.mode) {
-            StopConditionType.INFINITE -> rbInf.isChecked = true
-            StopConditionType.CYCLES -> rbCyc.isChecked = true
-            StopConditionType.DURATION -> rbDur.isChecked = true
-        }
-        refreshStopValueField(cfg.stopCondition.mode)
+        etCount.setText(cfg.burst.count.toString())
+        etDelay.setText(cfg.burst.delayMs.toString())
+        updateBurstChipHighlights(cfg.burst.count)
+        updateStopModeChips(selectedStopMode)
+
+        // Đồng bộ 2 chiều giữa ô nhập số Burst tùy chỉnh và 3 nút 10x/50x/100x
+        etCount.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                updateBurstChipHighlights(s?.toString()?.toIntOrNull())
+            }
+        })
 
         // Bật focusable động khi chạm vào ô nhập số, tắt ngay khi nhập xong
         val editFields = listOf(etCount, etDelay, etStopValue)
@@ -310,15 +381,11 @@ class FloatingOverlayService : Service() {
             setQuickPopupFocusable(false, null)
             cfg.burst.count = (etCount.text.toString().toIntOrNull() ?: cfg.burst.count).coerceIn(1, 10000)
             cfg.burst.delayMs = (etDelay.text.toString().toLongOrNull() ?: cfg.burst.delayMs).coerceAtLeast(0L)
-            cfg.stopCondition.mode = when (rgStop.checkedRadioButtonId) {
-                R.id.rbQuickCycles -> StopConditionType.CYCLES
-                R.id.rbQuickDuration -> StopConditionType.DURATION
-                else -> StopConditionType.INFINITE
-            }
+            cfg.stopCondition.mode = selectedStopMode
             val stopVal = etStopValue.text.toString().toLongOrNull()
-            if (cfg.stopCondition.mode == StopConditionType.CYCLES && stopVal != null) {
+            if (selectedStopMode == StopConditionType.CYCLES && stopVal != null) {
                 cfg.stopCondition.maxCycles = stopVal.toInt().coerceAtLeast(1)
-            } else if (cfg.stopCondition.mode == StopConditionType.DURATION && stopVal != null) {
+            } else if (selectedStopMode == StopConditionType.DURATION && stopVal != null) {
                 cfg.stopCondition.durationSeconds = stopVal.coerceAtLeast(1L)
             }
             PresetRepository.updateConfig(cfg, this)
@@ -359,14 +426,17 @@ class FloatingOverlayService : Service() {
             applyNow(false)
         }
 
-        rgStop.setOnCheckedChangeListener { _, checkedId ->
+        btnStopInfinite.setOnClickListener {
             setQuickPopupFocusable(false, null)
-            val mode = when (checkedId) {
-                R.id.rbQuickCycles -> StopConditionType.CYCLES
-                R.id.rbQuickDuration -> StopConditionType.DURATION
-                else -> StopConditionType.INFINITE
-            }
-            refreshStopValueField(mode)
+            updateStopModeChips(StopConditionType.INFINITE)
+        }
+        btnStopCycles.setOnClickListener {
+            setQuickPopupFocusable(false, null)
+            updateStopModeChips(StopConditionType.CYCLES)
+        }
+        btnStopDuration.setOnClickListener {
+            setQuickPopupFocusable(false, null)
+            updateStopModeChips(StopConditionType.DURATION)
         }
 
         btnApply.setOnClickListener { applyNow(true) }
@@ -451,7 +521,7 @@ class FloatingOverlayService : Service() {
         }
 
         view.setOnTouchListener { _, event ->
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
                     initialY = params.y
@@ -465,12 +535,14 @@ class FloatingOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
-                    if (abs(dx) > 8 || abs(dy) > 8) {
+                    if (!moved && (abs(dx) >= DRAG_THRESHOLD_PX || abs(dy) >= DRAG_THRESHOLD_PX)) {
                         moved = true
                         mainHandler.removeCallbacks(longPressRunnable)
+                    }
+                    if (moved) {
                         params.x = initialX + dx
                         params.y = initialY + dy
-                        windowManager.updateViewLayout(view, params)
+                        runCatching { windowManager.updateViewLayout(view, params) }
                     }
                     true
                 }
@@ -676,7 +748,7 @@ class FloatingOverlayService : Service() {
 
         markerView.setOnTouchListener { _, event ->
             if (isTargetsLocked || isAutoRunning) return@setOnTouchListener false
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initX = params.x
                     initY = params.y
@@ -688,11 +760,13 @@ class FloatingOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
-                    if (abs(dx) > 6 || abs(dy) > 6) {
+                    if (!moved && (abs(dx) >= DRAG_THRESHOLD_PX || abs(dy) >= DRAG_THRESHOLD_PX)) {
                         moved = true
+                    }
+                    if (moved) {
                         params.x = initX + dx
                         params.y = initY + dy
-                        windowManager.updateViewLayout(markerView, params)
+                        runCatching { windowManager.updateViewLayout(markerView, params) }
                         point.x = (params.x + halfSizePx).toFloat()
                         point.y = (params.y + halfSizePx).toFloat()
                     }
@@ -781,6 +855,9 @@ class FloatingOverlayService : Service() {
         private const val MINI_BUBBLE_SIZE_DP = 40
         private const val MINI_BUBBLE_LONG_PRESS_MS = 450L
         private const val RUNNING_TARGET_ALPHA = 0.25f
+        private const val DRAG_THRESHOLD_PX = 10
+        private const val QUICK_POPUP_WIDTH_DP = 300
+        private const val QUICK_POPUP_MAX_HEIGHT_DP = 420
 
         @Volatile
         var isServiceRunning: Boolean = false
