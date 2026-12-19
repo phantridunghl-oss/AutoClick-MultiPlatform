@@ -24,6 +24,9 @@ class ActionType(str, Enum):
     DOUBLE_CLICK = "double_click"
     LONG_PRESS = "long_press"
     SWIPE = "swipe"
+    KEY_PRESS = "key_press"
+    SCROLL_UP = "scroll_up"
+    SCROLL_DOWN = "scroll_down"
 
 
 class BurstTriggerMode(str, Enum):
@@ -35,6 +38,7 @@ class StopConditionType(str, Enum):
     INFINITE = "infinite"
     CYCLES = "cycles"
     DURATION = "duration"
+    MAX_CLICKS = "max_clicks"
 
 
 @dataclass
@@ -49,6 +53,8 @@ class TargetPoint:
     swipe_end_x: int = 700
     swipe_end_y: int = 500
     swipe_duration_ms: int = 250
+    key_name: str = "Space"
+    scroll_amount: int = 3
     label: str = ""
 
     def clamp(self) -> "TargetPoint":
@@ -56,6 +62,8 @@ class TargetPoint:
         self.repeats = max(1, min(10000, int(self.repeats)))
         self.hold_ms = max(10, int(self.hold_ms))
         self.swipe_duration_ms = max(10, int(self.swipe_duration_ms))
+        self.scroll_amount = max(1, min(100, int(self.scroll_amount)))
+        self.key_name = str(self.key_name or "Space").strip() or "Space"
         return self
 
 
@@ -76,10 +84,22 @@ class StopCondition:
     mode: str = StopConditionType.INFINITE.value
     max_cycles: int = 100
     duration_seconds: int = 60
+    max_clicks: int = 500
 
     def clamp(self) -> "StopCondition":
         self.max_cycles = max(1, int(self.max_cycles))
         self.duration_seconds = max(1, int(self.duration_seconds))
+        self.max_clicks = max(1, int(self.max_clicks))
+        return self
+
+
+@dataclass
+class WindowLockConfig:
+    enabled: bool = False
+    window_title: str = ""
+
+    def clamp(self) -> "WindowLockConfig":
+        self.window_title = str(self.window_title or "").strip()
         return self
 
 
@@ -127,12 +147,14 @@ class AppConfig:
     targets: List[TargetPoint] = field(default_factory=list)
     stop_condition: StopCondition = field(default_factory=StopCondition)
     anti_detection: AntiDetectionConfig = field(default_factory=AntiDetectionConfig)
+    window_lock: WindowLockConfig = field(default_factory=WindowLockConfig)
 
     def normalize(self) -> "AppConfig":
         self.burst.clamp()
         self.single.clamp()
         self.stop_condition.clamp()
         self.anti_detection.clamp()
+        self.window_lock.clamp()
         for t in self.targets:
             t.clamp()
         return self
@@ -149,11 +171,12 @@ class AppConfig:
 
     @classmethod
     def from_dict(cls, data: dict) -> "AppConfig":
-        burst_data = data.get("burst", {})
-        single_data = data.get("single", {})
-        stop_data = data.get("stop_condition", {})
-        anti_data = data.get("anti_detection", {})
-        targets_data = data.get("targets", [])
+        burst_data = data.get("burst", {}) if isinstance(data.get("burst"), dict) else {}
+        single_data = data.get("single", {}) if isinstance(data.get("single"), dict) else {}
+        stop_data = data.get("stop_condition", {}) if isinstance(data.get("stop_condition"), dict) else {}
+        anti_data = data.get("anti_detection", {}) if isinstance(data.get("anti_detection"), dict) else {}
+        lock_data = data.get("window_lock", {}) if isinstance(data.get("window_lock"), dict) else {}
+        targets_data = data.get("targets", []) if isinstance(data.get("targets"), list) else []
 
         cfg = cls(
             active_mode=data.get("active_mode", ClickMode.BURST.value),
@@ -169,6 +192,7 @@ class AppConfig:
             ],
             stop_condition=StopCondition(**{k: v for k, v in stop_data.items() if k in StopCondition.__dataclass_fields__}),
             anti_detection=AntiDetectionConfig(**{k: v for k, v in anti_data.items() if k in AntiDetectionConfig.__dataclass_fields__}),
+            window_lock=WindowLockConfig(**{k: v for k, v in lock_data.items() if k in WindowLockConfig.__dataclass_fields__}),
         )
         return cfg.normalize()
 

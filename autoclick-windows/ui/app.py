@@ -16,6 +16,8 @@ except Exception:  # pragma: no cover
     ImageDraw = None
 
 from core.engine import ClickEngine
+from core.profiles import ProfileManager
+from core.updater import APP_VERSION, check_latest_release, download_and_launch_update
 from ui.mini_bar import MiniFloatingBar
 from ui.overlay import TargetOverlayManager
 from core.hotkey_manager import SUPPORTED_HOTKEYS, HotkeyManager
@@ -53,7 +55,7 @@ class TargetEditorDialog(ctk.CTkToplevel):
     ) -> None:
         super().__init__(parent)
         self.title("Chỉnh sửa điểm mục tiêu" if point else "Thêm điểm mục tiêu")
-        self.geometry("380x450")
+        self.geometry("400x540")
         self.resizable(False, False)
         self.attributes("-topmost", True)
         self.grab_set()
@@ -62,8 +64,8 @@ class TargetEditorDialog(ctk.CTkToplevel):
         self.on_pick_request = on_pick_request
         p = point or TargetPoint()
 
-        frame = ctk.CTkFrame(self)
-        frame.pack(fill="both", expand=True, padx=14, pady=14)
+        frame = ctk.CTkScrollableFrame(self)
+        frame.pack(fill="both", expand=True, padx=12, pady=12)
 
         # Label
         ctk.CTkLabel(frame, text="Tên ghi chú (tùy chọn):").grid(row=0, column=0, sticky="w", pady=4)
@@ -116,8 +118,8 @@ class TargetEditorDialog(ctk.CTkToplevel):
         self.ent_hold.insert(0, str(p.hold_ms))
         self.ent_hold.grid(row=7, column=1, columnspan=2, sticky="ew", pady=4)
 
-        # Swipe end coordinates
-        ctk.CTkLabel(frame, text="Điểm cuối Swipe (X2,Y2):").grid(row=8, column=0, sticky="w", pady=4)
+        # Swipe / Drag end coordinates
+        ctk.CTkLabel(frame, text="Điểm cuối Drag/Swipe (X2,Y2):").grid(row=8, column=0, sticky="w", pady=4)
         self.ent_sx = ctk.CTkEntry(frame, width=70)
         self.ent_sx.insert(0, str(p.swipe_end_x))
         self.ent_sx.grid(row=8, column=1, sticky="w", pady=4)
@@ -126,16 +128,27 @@ class TargetEditorDialog(ctk.CTkToplevel):
         self.ent_sy.grid(row=8, column=2, sticky="w", pady=4)
 
         ctk.CTkButton(
-            frame, text="🎯 Pick điểm cuối Swipe", height=26, command=self._pick_end
+            frame, text="🎯 Pick điểm cuối Drag/Swipe", height=26, command=self._pick_end
         ).grid(row=9, column=1, columnspan=2, sticky="ew", pady=(0, 6))
 
-        ctk.CTkLabel(frame, text="Thời gian Swipe (ms):").grid(row=10, column=0, sticky="w", pady=4)
+        ctk.CTkLabel(frame, text="Thời gian Drag/Swipe (ms):").grid(row=10, column=0, sticky="w", pady=4)
         self.ent_swipe_dur = ctk.CTkEntry(frame, width=120)
         self.ent_swipe_dur.insert(0, str(p.swipe_duration_ms))
         self.ent_swipe_dur.grid(row=10, column=1, columnspan=2, sticky="ew", pady=4)
 
+        # Hybrid Macro: Key Press & Scroll
+        ctk.CTkLabel(frame, text="Phím (Key Press):").grid(row=11, column=0, sticky="w", pady=4)
+        self.ent_key_name = ctk.CTkEntry(frame, width=120, placeholder_text="Space, Enter, A, F1...")
+        self.ent_key_name.insert(0, p.key_name)
+        self.ent_key_name.grid(row=11, column=1, columnspan=2, sticky="ew", pady=4)
+
+        ctk.CTkLabel(frame, text="Số nấc cuộn (Scroll):").grid(row=12, column=0, sticky="w", pady=4)
+        self.ent_scroll_amount = ctk.CTkEntry(frame, width=120)
+        self.ent_scroll_amount.insert(0, str(p.scroll_amount))
+        self.ent_scroll_amount.grid(row=12, column=1, columnspan=2, sticky="ew", pady=4)
+
         btn_row = ctk.CTkFrame(frame, fg_color="transparent")
-        btn_row.grid(row=11, column=0, columnspan=3, sticky="ew", pady=(14, 0))
+        btn_row.grid(row=13, column=0, columnspan=3, sticky="ew", pady=(14, 0))
         ctk.CTkButton(btn_row, text="Lưu", command=self._save).pack(side="left", expand=True, padx=4)
         ctk.CTkButton(
             btn_row, text="Hủy", fg_color="#475569", hover_color="#334155", command=self.destroy
@@ -174,6 +187,8 @@ class TargetEditorDialog(ctk.CTkToplevel):
                 swipe_end_x=int(self.ent_sx.get()),
                 swipe_end_y=int(self.ent_sy.get()),
                 swipe_duration_ms=int(self.ent_swipe_dur.get()),
+                key_name=self.ent_key_name.get().strip() or "Space",
+                scroll_amount=int(self.ent_scroll_amount.get() or 3),
                 label=self.ent_label.get().strip(),
             ).clamp()
         except ValueError:
@@ -188,15 +203,18 @@ class AutoClickerApp(ctk.CTk):
 
     def __init__(self) -> None:
         super().__init__()
-        self.title("AutoClicker Pro — Windows")
-        self.geometry("500x610")
-        self.minsize(480, 580)
+        self.title(f"AutoClicker Pro v{APP_VERSION} — Windows")
+        self.geometry("540x670")
+        self.minsize(510, 620)
 
-        self.config_data = AppConfig()
+        self.profile_mgr = ProfileManager()
+        self.config_data = self.profile_mgr.get_active_config()
         self.overlay_mgr = TargetOverlayManager(self)
         self.mini_bar: Optional[MiniFloatingBar] = None
         self.tray_icon = None
         self._tray_thread: Optional[threading.Thread] = None
+        self._pending_update: Optional[dict] = None
+        self._updating = False
 
         self.engine = ClickEngine(
             on_state_change=self._on_engine_state,
@@ -206,47 +224,122 @@ class AutoClickerApp(ctk.CTk):
             hotkey=self.config_data.hotkey,
             on_trigger_press=self._on_hotkey_press,
             on_trigger_release=self._on_hotkey_release,
+            on_profile_hotkey=lambda idx: self.after(0, lambda i=idx: self._switch_profile_by_index(i)),
         )
 
         self._build_ui()
+        self._refresh_profile_selector()
         self._apply_config_to_ui()
         self.hotkeys.start()
+
+        # Local Tk shortcuts for Ctrl+1/2/3 when app has focus
+        for idx in range(3):
+            self.bind(f"<Control-Key-{idx + 1}>", lambda _e, i=idx: self._switch_profile_by_index(i))
+
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.after(1200, lambda: self._check_for_updates(silent=True))
 
     # ------------------------------------------------------------------ UI Build
     def _build_ui(self) -> None:
         # Top Header Bar
         top_bar = ctk.CTkFrame(self, corner_radius=10)
-        top_bar.pack(fill="x", padx=12, pady=(10, 6))
+        top_bar.pack(fill="x", padx=12, pady=(10, 4))
+        self.top_bar = top_bar
 
         ctk.CTkLabel(
-            top_bar, text="⚡ AutoClicker Pro", font=ctk.CTkFont(size=16, weight="bold")
+            top_bar,
+            text=f"⚡ AutoClicker Pro v{APP_VERSION}",
+            font=ctk.CTkFont(size=15, weight="bold"),
         ).pack(side="left", padx=10, pady=8)
 
         self.sw_topmost = ctk.CTkSwitch(
-            top_bar, text="Always on Top", command=self._toggle_topmost, width=110
+            top_bar, text="Top", command=self._toggle_topmost, width=68
         )
-        self.sw_topmost.pack(side="right", padx=8)
+        self.sw_topmost.pack(side="right", padx=6)
 
         ctk.CTkButton(
             top_bar,
-            text="Thu xuống Tray",
-            width=105,
+            text="Tray",
+            width=54,
             height=28,
             fg_color="#334155",
             hover_color="#475569",
             command=self._minimize_to_tray,
-        ).pack(side="right", padx=4)
+        ).pack(side="right", padx=3)
 
         ctk.CTkButton(
             top_bar,
-            text="↙ Mini Bar",
-            width=82,
+            text="↙ Mini",
+            width=64,
             height=28,
             fg_color="#0284c7",
             hover_color="#0369a1",
             command=self._enter_mini_bar,
-        ).pack(side="right", padx=4)
+        ).pack(side="right", padx=3)
+
+        self.btn_check_update = ctk.CTkButton(
+            top_bar,
+            text="🔄 Cập nhật",
+            width=92,
+            height=28,
+            fg_color="#334155",
+            hover_color="#475569",
+            command=lambda: self._check_for_updates(silent=False),
+        )
+        self.btn_check_update.pack(side="right", padx=3)
+
+        # Hidden In-App Update Notification Banner
+        self.update_banner = ctk.CTkFrame(self, corner_radius=10, fg_color="#0c4a6e")
+        self.lbl_update_msg = ctk.CTkLabel(
+            self.update_banner,
+            text="",
+            text_color="#e0f2fe",
+            font=ctk.CTkFont(size=12, weight="bold"),
+        )
+        self.lbl_update_msg.pack(side="left", padx=10, pady=6)
+        self.btn_update_now = ctk.CTkButton(
+            self.update_banner,
+            text="Cập nhật ngay",
+            width=112,
+            height=26,
+            fg_color="#f59e0b",
+            hover_color="#d97706",
+            text_color="#0f172a",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=self._start_update_download,
+        )
+        self.btn_update_now.pack(side="right", padx=8, pady=5)
+
+        # Multi-Profile Switcher Bar
+        profile_bar = ctk.CTkFrame(self, corner_radius=10)
+        profile_bar.pack(fill="x", padx=12, pady=3)
+        self.profile_bar = profile_bar
+
+        ctk.CTkLabel(profile_bar, text="Profile (Ctrl+1/2/3):").pack(side="left", padx=(10, 6), pady=6)
+        self.cmb_profile = ctk.CTkOptionMenu(
+            profile_bar,
+            values=self.profile_mgr.list_names(),
+            width=150,
+            command=self._on_profile_selected,
+        )
+        self.cmb_profile.pack(side="left", padx=4, pady=6)
+
+        ctk.CTkButton(
+            profile_bar, text="🗑", width=32, height=26, fg_color="#dc2626", hover_color="#b91c1c",
+            command=self._delete_current_profile,
+        ).pack(side="right", padx=(2, 8), pady=6)
+        ctk.CTkButton(
+            profile_bar, text="✏", width=32, height=26, fg_color="#334155", hover_color="#475569",
+            command=self._rename_current_profile,
+        ).pack(side="right", padx=2, pady=6)
+        ctk.CTkButton(
+            profile_bar, text="＋", width=32, height=26, fg_color="#0284c7", hover_color="#0369a1",
+            command=self._create_new_profile,
+        ).pack(side="right", padx=2, pady=6)
+        ctk.CTkButton(
+            profile_bar, text="💾", width=32, height=26, fg_color="#16a34a", hover_color="#15803d",
+            command=self._save_current_profile,
+        ).pack(side="right", padx=2, pady=6)
 
         # Hotkey + Status Strip
         ctrl_bar = ctk.CTkFrame(self, corner_radius=10)
@@ -456,11 +549,12 @@ class AutoClickerApp(ctk.CTk):
         self.sw_target_overlay.pack(side="left", padx=4)
 
     def _build_settings_tab(self) -> None:
-        f = self.tab_settings
+        f = ctk.CTkScrollableFrame(self.tab_settings)
+        f.pack(fill="both", expand=True, padx=2, pady=2)
 
         # Stop Condition
         stop_box = ctk.CTkFrame(f)
-        stop_box.pack(fill="x", padx=8, pady=6)
+        stop_box.pack(fill="x", padx=6, pady=5)
         ctk.CTkLabel(stop_box, text="Điều kiện dừng (Single / Multi)", font=ctk.CTkFont(weight="bold")).pack(
             anchor="w", padx=10, pady=(6, 4)
         )
@@ -477,6 +571,17 @@ class AutoClickerApp(ctk.CTk):
         self.ent_stop_cycles = ctk.CTkEntry(cyc_row, width=80)
         self.ent_stop_cycles.pack(side="left", padx=8)
 
+        clicks_row = ctk.CTkFrame(stop_box, fg_color="transparent")
+        clicks_row.pack(fill="x", padx=12, pady=3)
+        ctk.CTkRadioButton(
+            clicks_row,
+            text="Dừng sau tổng lượt click (Max Clicks):",
+            variable=self.var_stop_mode,
+            value=StopConditionType.MAX_CLICKS.value,
+        ).pack(side="left")
+        self.ent_stop_clicks = ctk.CTkEntry(clicks_row, width=80)
+        self.ent_stop_clicks.pack(side="left", padx=8)
+
         dur_row = ctk.CTkFrame(stop_box, fg_color="transparent")
         dur_row.pack(fill="x", padx=12, pady=(3, 8))
         ctk.CTkRadioButton(
@@ -487,9 +592,26 @@ class AutoClickerApp(ctk.CTk):
         self.ent_stop_sec = ctk.CTkEntry(dur_row, width=55, placeholder_text="Giây")
         self.ent_stop_sec.pack(side="left", padx=4)
 
+        # Window Lock (Smart Safety Lock)
+        lock_box = ctk.CTkFrame(f)
+        lock_box.pack(fill="x", padx=6, pady=5)
+        self.sw_window_lock = ctk.CTkSwitch(
+            lock_box, text="Khóa cửa sổ đích (Tự tạm dừng khi Alt+Tab)"
+        )
+        self.sw_window_lock.pack(anchor="w", padx=10, pady=(8, 4))
+
+        lock_row = ctk.CTkFrame(lock_box, fg_color="transparent")
+        lock_row.pack(fill="x", padx=10, pady=(2, 8))
+        ctk.CTkLabel(lock_row, text="Cửa sổ:").pack(side="left", padx=(0, 6))
+        self.cmb_window_title = ctk.CTkComboBox(lock_row, values=[""], width=280)
+        self.cmb_window_title.pack(side="left", fill="x", expand=True, padx=4)
+        ctk.CTkButton(
+            lock_row, text="🔄", width=34, height=28, command=self._refresh_window_list
+        ).pack(side="left", padx=(4, 0))
+
         # Anti-Detection
         anti_box = ctk.CTkFrame(f)
-        anti_box.pack(fill="x", padx=8, pady=6)
+        anti_box.pack(fill="x", padx=6, pady=5)
         self.sw_anti = ctk.CTkSwitch(anti_box, text="Anti-Detection (Ngẫu nhiên hóa)")
         self.sw_anti.pack(anchor="w", padx=10, pady=(8, 4))
 
@@ -504,7 +626,7 @@ class AutoClickerApp(ctk.CTk):
 
         # Preset Save / Load
         preset_box = ctk.CTkFrame(f)
-        preset_box.pack(fill="x", padx=8, pady=6)
+        preset_box.pack(fill="x", padx=6, pady=5)
         ctk.CTkLabel(preset_box, text="Kịch bản Preset (JSON)", font=ctk.CTkFont(weight="bold")).pack(
             anchor="w", padx=10, pady=(6, 4)
         )
@@ -565,9 +687,14 @@ class AutoClickerApp(ctk.CTk):
         # Stop Condition
         cfg.stop_condition.mode = self.var_stop_mode.get()
         cfg.stop_condition.max_cycles = int(self.ent_stop_cycles.get() or 100)
+        cfg.stop_condition.max_clicks = int(self.ent_stop_clicks.get() or 500)
         mins = int(self.ent_stop_min.get() or 0)
         secs = int(self.ent_stop_sec.get() or 0)
         cfg.stop_condition.duration_seconds = max(1, mins * 60 + secs)
+
+        # Window Lock
+        cfg.window_lock.enabled = bool(self.sw_window_lock.get())
+        cfg.window_lock.window_title = self.cmb_window_title.get().strip()
 
         # Anti-Detection
         cfg.anti_detection.enabled = bool(self.sw_anti.get())
@@ -614,9 +741,17 @@ class AutoClickerApp(ctk.CTk):
         # Stop
         self.var_stop_mode.set(cfg.stop_condition.mode)
         self._set_entry(self.ent_stop_cycles, str(cfg.stop_condition.max_cycles))
+        self._set_entry(self.ent_stop_clicks, str(cfg.stop_condition.max_clicks))
         mins, secs = divmod(cfg.stop_condition.duration_seconds, 60)
         self._set_entry(self.ent_stop_min, str(mins))
         self._set_entry(self.ent_stop_sec, str(secs))
+
+        # Window Lock
+        if cfg.window_lock.enabled:
+            self.sw_window_lock.select()
+        else:
+            self.sw_window_lock.deselect()
+        self.cmb_window_title.set(cfg.window_lock.window_title)
 
         # Anti-Detection
         if cfg.anti_detection.enabled:
@@ -644,10 +779,19 @@ class AutoClickerApp(ctk.CTk):
         self.lst_targets.delete(0, "end")
         for idx, t in enumerate(self.config_data.targets, start=1):
             tag = f" [{t.label}]" if t.label else ""
-            extra = f" -> ({t.swipe_end_x},{t.swipe_end_y})" if t.action == ActionType.SWIPE.value else ""
+            if t.action == ActionType.SWIPE.value:
+                detail = f"({t.x},{t.y}) -> ({t.swipe_end_x},{t.swipe_end_y})"
+            elif t.action == ActionType.KEY_PRESS.value:
+                detail = f"KEY[{t.key_name}]"
+            elif t.action == ActionType.SCROLL_UP.value:
+                detail = f"({t.x},{t.y}) SCROLL ↑{t.scroll_amount}"
+            elif t.action == ActionType.SCROLL_DOWN.value:
+                detail = f"({t.x},{t.y}) SCROLL ↓{t.scroll_amount}"
+            else:
+                detail = f"({t.x},{t.y})"
             self.lst_targets.insert(
                 "end",
-                f"#{idx}{tag} ({t.x},{t.y}){extra} | {t.action} | {t.button} | {t.delay_ms}ms | x{t.repeats}",
+                f"#{idx}{tag} {detail} | {t.action} | {t.button} | {t.delay_ms}ms | x{t.repeats}",
             )
         self._sync_target_overlay()
 
@@ -820,6 +964,149 @@ class AutoClickerApp(ctk.CTk):
                 text=f"▶ Bắt đầu ({hk})", fg_color="#16a34a", hover_color="#15803d"
             )
 
+    # ------------------------------------------------------------ Updater, Profiles & Window Lock
+    def _check_for_updates(self, silent: bool = True) -> None:
+        def _worker() -> None:
+            try:
+                info = check_latest_release(APP_VERSION)
+            except Exception as exc:
+                if not silent:
+                    self.after(0, lambda e=exc: messagebox.showwarning("Kiểm tra cập nhật", f"Không thể kiểm tra bản mới: {e}"))
+                return
+
+            def _apply() -> None:
+                if info["has_update"] and info["download_url"]:
+                    self._pending_update = info
+                    self.lbl_update_msg.configure(text=f"🎉 Có bản mới {info['tag_name']}!")
+                    self.btn_update_now.configure(state="normal", text="Cập nhật ngay")
+                    if not self.update_banner.winfo_manager():
+                        self.update_banner.pack(fill="x", padx=12, pady=3, after=self.top_bar)
+                elif not silent:
+                    messagebox.showinfo("Kiểm tra cập nhật", f"Bạn đang dùng phiên bản mới nhất (v{APP_VERSION}).")
+
+            self.after(0, _apply)
+
+        threading.Thread(target=_worker, daemon=True, name="AutoClick-UpdateCheck").start()
+
+    def _start_update_download(self) -> None:
+        if self._updating or not self._pending_update:
+            return
+        url = self._pending_update.get("download_url", "")
+        if not url:
+            return
+        self._updating = True
+        self.btn_update_now.configure(state="disabled", text="Đang tải...")
+
+        def _worker() -> None:
+            try:
+                restarting, msg = download_and_launch_update(
+                    url,
+                    on_progress=lambda p: self.after(
+                        0, lambda pct=p: self.lbl_update_msg.configure(text=f"⬇ Đang tải bản mới... {pct}%")
+                    ),
+                )
+            except Exception as exc:
+                def _err() -> None:
+                    self._updating = False
+                    self.btn_update_now.configure(state="normal", text="Thử lại")
+                    messagebox.showerror("Lỗi cập nhật", f"Tải bản mới thất bại: {exc}")
+                self.after(0, _err)
+                return
+
+            def _done() -> None:
+                self._updating = False
+                if restarting:
+                    self._on_close()
+                else:
+                    self.btn_update_now.configure(state="normal", text="Đã tải xong")
+                    self.lbl_update_msg.configure(text=msg)
+
+            self.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True, name="AutoClick-UpdateDL").start()
+
+    def _refresh_profile_selector(self) -> None:
+        names = self.profile_mgr.list_names()
+        self.cmb_profile.configure(values=names)
+        self.cmb_profile.set(self.profile_mgr.get_active_name())
+        self._sync_mini_bar()
+
+    def _on_profile_selected(self, name: str) -> None:
+        try:
+            self.config_data = self.profile_mgr.switch_to(name)
+            self._apply_config_to_ui()
+            self.hotkeys.set_hotkey(self.config_data.hotkey)
+            self._sync_mini_bar()
+            self.lbl_status.configure(text=f"Đã chuyển sang profile: {name}")
+        except Exception as exc:
+            messagebox.showerror("Lỗi Profile", str(exc))
+
+    def _switch_profile_by_index(self, index: int) -> None:
+        res = self.profile_mgr.switch_by_index(index)
+        if res is None:
+            return
+        name, cfg = res
+        self.config_data = cfg
+        self._refresh_profile_selector()
+        self._apply_config_to_ui()
+        self.hotkeys.set_hotkey(self.config_data.hotkey)
+        self.lbl_status.configure(text=f"Profile #{index + 1}: {name}")
+
+    def _save_current_profile(self) -> None:
+        try:
+            cfg = self._collect_config_from_ui()
+        except ValueError:
+            messagebox.showerror("Lỗi", "Thông số nhập không hợp lệ.")
+            return
+        name = self.profile_mgr.get_active_name()
+        self.profile_mgr.save_profile(name, cfg)
+        self.lbl_status.configure(text=f"Đã lưu profile: {name}")
+
+    def _create_new_profile(self) -> None:
+        dlg = ctk.CTkInputDialog(text="Nhập tên profile mới:", title="Tạo Profile mới")
+        name = (dlg.get_input() or "").strip()
+        if not name:
+            return
+        try:
+            cfg = self._collect_config_from_ui()
+            self.profile_mgr.create_profile(name, cfg)
+            self._refresh_profile_selector()
+            self.lbl_status.configure(text=f"Đã tạo profile: {name}")
+        except Exception as exc:
+            messagebox.showerror("Lỗi Profile", str(exc))
+
+    def _rename_current_profile(self) -> None:
+        old_name = self.profile_mgr.get_active_name()
+        dlg = ctk.CTkInputDialog(text=f"Đổi tên profile '{old_name}' thành:", title="Đổi tên Profile")
+        new_name = (dlg.get_input() or "").strip()
+        if not new_name:
+            return
+        try:
+            self.profile_mgr.rename_profile(old_name, new_name)
+            self._refresh_profile_selector()
+            self.lbl_status.configure(text=f"Đã đổi tên thành: {new_name}")
+        except Exception as exc:
+            messagebox.showerror("Lỗi Profile", str(exc))
+
+    def _delete_current_profile(self) -> None:
+        cur = self.profile_mgr.get_active_name()
+        try:
+            next_name = self.profile_mgr.delete_profile(cur)
+            self.config_data = self.profile_mgr.get_active_config()
+            self._refresh_profile_selector()
+            self._apply_config_to_ui()
+            self.hotkeys.set_hotkey(self.config_data.hotkey)
+            self.lbl_status.configure(text=f"Đã xóa '{cur}', đang dùng '{next_name}'")
+        except Exception as exc:
+            messagebox.showwarning("Profile", str(exc))
+
+    def _refresh_window_list(self) -> None:
+        getter = getattr(self.engine.backend, "list_open_window_titles", None)
+        titles = getter() if getter else []
+        values = [""] + titles if titles else [self.cmb_window_title.get()]
+        self.cmb_window_title.configure(values=values)
+        self.lbl_status.configure(text=f"Tìm thấy {len(titles)} cửa sổ đang mở")
+
     # ------------------------------------------------------------ Presets & Tray
     def _save_preset(self) -> None:
         try:
@@ -862,6 +1149,7 @@ class AutoClickerApp(ctk.CTk):
                 on_fire_burst=self._fire_burst_now,
                 on_toggle_overlay=self._toggle_overlay_from_mini,
                 on_expand=self._exit_mini_bar,
+                on_select_profile=self._switch_profile_by_index,
             )
         self._sync_mini_bar()
         self.withdraw()
@@ -892,6 +1180,7 @@ class AutoClickerApp(ctk.CTk):
             running=self.engine.is_running,
             burst_count=count,
             overlay_on=bool(self.sw_target_overlay.get()),
+            active_profile_idx=self.profile_mgr.get_active_index(),
         )
 
     def _minimize_to_tray(self) -> None:

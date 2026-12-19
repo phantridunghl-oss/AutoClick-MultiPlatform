@@ -3,7 +3,7 @@ from __future__ import annotations
 import ctypes
 import sys
 import time
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 from .models import MouseButton
 
@@ -11,6 +11,8 @@ IS_WINDOWS = sys.platform == "win32"
 
 # Win32 SendInput constants
 INPUT_MOUSE = 0
+INPUT_KEYBOARD = 1
+
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
@@ -18,13 +20,59 @@ MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_MIDDLEDOWN = 0x0020
 MOUSEEVENTF_MIDDLEUP = 0x0040
+MOUSEEVENTF_WHEEL = 0x0800
 MOUSEEVENTF_ABSOLUTE = 0x8000
 MOUSEEVENTF_VIRTUALDESK = 0x4000
+
+WHEEL_DELTA = 120
+KEYEVENTF_KEYUP = 0x0002
 
 SM_XVIRTUALSCREEN = 76
 SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
+
+VK_MAP = {
+    "SPACE": 0x20,
+    "ENTER": 0x0D,
+    "RETURN": 0x0D,
+    "TAB": 0x09,
+    "ESC": 0x1B,
+    "ESCAPE": 0x1B,
+    "BACKSPACE": 0x08,
+    "DELETE": 0x2E,
+    "UP": 0x26,
+    "DOWN": 0x28,
+    "LEFT": 0x25,
+    "RIGHT": 0x27,
+    "SHIFT": 0x10,
+    "CTRL": 0x11,
+    "CONTROL": 0x11,
+    "ALT": 0x12,
+    "F1": 0x70,
+    "F2": 0x71,
+    "F3": 0x72,
+    "F4": 0x73,
+    "F5": 0x74,
+    "F6": 0x75,
+    "F7": 0x76,
+    "F8": 0x77,
+    "F9": 0x78,
+    "F10": 0x79,
+    "F11": 0x7A,
+    "F12": 0x7B,
+}
+for _ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
+    VK_MAP[_ch] = ord(_ch)
+
+
+def resolve_vk_code(key_name: str) -> int:
+    normalized = str(key_name or "SPACE").strip().upper()
+    if normalized in VK_MAP:
+        return VK_MAP[normalized]
+    if len(normalized) == 1:
+        return ord(normalized)
+    return VK_MAP["SPACE"]
 
 
 if IS_WINDOWS:
@@ -43,8 +91,28 @@ if IS_WINDOWS:
             ("dwExtraInfo", ULONG_PTR),
         ]
 
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", ctypes.c_ushort),
+            ("wScan", ctypes.c_ushort),
+            ("dwFlags", ctypes.c_ulong),
+            ("time", ctypes.c_ulong),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [
+            ("uMsg", ctypes.c_ulong),
+            ("wParamL", ctypes.c_ushort),
+            ("wParamH", ctypes.c_ushort),
+        ]
+
     class _INPUT_UNION(ctypes.Union):
-        _fields_ = [("mi", MOUSEINPUT)]
+        _fields_ = [
+            ("mi", MOUSEINPUT),
+            ("ki", KEYBDINPUT),
+            ("hi", HARDWAREINPUT),
+        ]
 
     class INPUT(ctypes.Structure):
         _anonymous_ = ("_union",)
@@ -57,6 +125,8 @@ if IS_WINDOWS:
     _SendInput = _user32.SendInput
     _SendInput.argtypes = (ctypes.c_uint, ctypes.POINTER(INPUT), ctypes.c_int)
     _SendInput.restype = ctypes.c_uint
+
+    _WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_long)
 
     # Enable DPI awareness so coordinates match physical screen pixels
     try:
@@ -91,7 +161,7 @@ def precise_sleep(seconds: float, stop_checker=None) -> None:
 
 
 class Win32InputBackend:
-    """Ultra-low-latency Win32 SendInput mouse backend."""
+    """Ultra-low-latency Win32 SendInput mouse, keyboard & window inspection backend."""
 
     _BUTTON_FLAGS = {
         MouseButton.LEFT.value: (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
@@ -106,6 +176,42 @@ class Win32InputBackend:
         _user32.GetCursorPos(ctypes.byref(pt))
         return (int(pt.x), int(pt.y))
 
+    def get_foreground_window_title(self) -> str:
+        if not IS_WINDOWS:
+            return ""
+        hwnd = _user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        length = _user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(length + 1)
+        _user32.GetWindowTextW(hwnd, buf, length + 1)
+        return buf.value.strip()
+
+    def list_open_window_titles(self) -> List[str]:
+        if not IS_WINDOWS:
+            return []
+        titles: List[str] = []
+
+        def _enum_cb(hwnd, _lparam):
+            try:
+                if _user32.IsWindowVisible(hwnd):
+                    length = _user32.GetWindowTextLengthW(hwnd)
+                    if length > 0:
+                        buf = ctypes.create_unicode_buffer(length + 1)
+                        _user32.GetWindowTextW(hwnd, buf, length + 1)
+                        title = buf.value.strip()
+                        if title:
+                            titles.append(title)
+            except Exception:
+                pass
+            return True
+
+        cb = _WNDENUMPROC(_enum_cb)
+        _user32.EnumWindows(cb, 0)
+        return sorted(set(titles))
+
     def _to_absolute_coords(self, x: int, y: int) -> Tuple[int, int]:
         vx = _user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
         vy = _user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
@@ -115,17 +221,28 @@ class Win32InputBackend:
         norm_y = int(((y - vy) * 65535) / max(1, vh - 1))
         return norm_x, norm_y
 
-    def _make_mouse_input(self, flags: int, dx: int = 0, dy: int = 0) -> INPUT:
+    def _make_mouse_input(self, flags: int, dx: int = 0, dy: int = 0, mouse_data: int = 0) -> INPUT:
         extra = ctypes.c_ulong(0)
         mi = MOUSEINPUT(
             dx=dx,
             dy=dy,
-            mouseData=0,
+            mouseData=ctypes.c_ulong(mouse_data & 0xFFFFFFFF),
             dwFlags=flags,
             time=0,
             dwExtraInfo=ctypes.pointer(extra),
         )
         return INPUT(type=INPUT_MOUSE, mi=mi)
+
+    def _make_key_input(self, vk: int, key_up: bool = False) -> INPUT:
+        extra = ctypes.c_ulong(0)
+        ki = KEYBDINPUT(
+            wVk=vk,
+            wScan=0,
+            dwFlags=KEYEVENTF_KEYUP if key_up else 0,
+            time=0,
+            dwExtraInfo=ctypes.pointer(extra),
+        )
+        return INPUT(type=INPUT_KEYBOARD, ki=ki)
 
     def move_to(self, x: int, y: int) -> None:
         if not IS_WINDOWS:
@@ -161,6 +278,30 @@ class Win32InputBackend:
         self.click(button=button, pos=pos)
         precise_sleep(0.025)
         self.click(button=button, pos=pos)
+
+    def key_press(self, key_name: str = "Space") -> None:
+        if not IS_WINDOWS:
+            return
+        vk = resolve_vk_code(key_name)
+        inputs = [self._make_key_input(vk, key_up=False), self._make_key_input(vk, key_up=True)]
+        arr = (INPUT * len(inputs))(*inputs)
+        _SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
+
+    def scroll(
+        self,
+        direction: str = "up",
+        amount: int = 3,
+        pos: Optional[Tuple[int, int]] = None,
+    ) -> None:
+        if not IS_WINDOWS:
+            return
+        if pos is not None:
+            self.move_to(pos[0], pos[1])
+        delta = WHEEL_DELTA * max(1, int(amount))
+        if direction == "down":
+            delta = -delta
+        inp = self._make_mouse_input(MOUSEEVENTF_WHEEL, mouse_data=delta)
+        _SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
     def long_press(
         self,

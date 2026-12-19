@@ -26,6 +26,20 @@ def _normalize_key_name(key) -> str:
     return str(key).upper()
 
 
+def _is_ctrl_key(name: str) -> bool:
+    return name in ("CTRL", "CTRL_L", "CTRL_R", "CONTROL")
+
+
+def _extract_profile_index(key) -> Optional[int]:
+    char = getattr(key, "char", None)
+    if char in ("1", "2", "3"):
+        return int(char) - 1
+    vk = getattr(key, "vk", None)
+    if vk in (49, 50, 51):
+        return vk - 49
+    return None
+
+
 def _normalize_mouse_button(button) -> str:
     name = getattr(button, "name", str(button)).lower()
     if name in ("x1", "button8", "side1"):
@@ -36,21 +50,24 @@ def _normalize_mouse_button(button) -> str:
 
 
 class HotkeyManager:
-    """Global keyboard & mouse side-button listener supporting Press/Release and Screen Location Picker."""
+    """Global keyboard & mouse listener supporting trigger hotkey, Ctrl+1/2/3 profile switch, and Location Picker."""
 
     def __init__(
         self,
         hotkey: str = "F6",
         on_trigger_press: Optional[Callable[[], None]] = None,
         on_trigger_release: Optional[Callable[[], None]] = None,
+        on_profile_hotkey: Optional[Callable[[int], None]] = None,
     ) -> None:
         self._hotkey = hotkey.upper()
         self.on_trigger_press = on_trigger_press
         self.on_trigger_release = on_trigger_release
+        self.on_profile_hotkey = on_profile_hotkey
 
         self._kb_listener = None
         self._mouse_listener = None
         self._is_pressed = False
+        self._ctrl_pressed = False
         self._pick_callback: Optional[Callable[[int, int], None]] = None
         self._lock = threading.Lock()
 
@@ -95,9 +112,24 @@ class HotkeyManager:
             except Exception:
                 pass
             self._mouse_listener = None
+        self._ctrl_pressed = False
 
     def _handle_key_press(self, key) -> None:
         name = _normalize_key_name(key)
+        if _is_ctrl_key(name):
+            with self._lock:
+                self._ctrl_pressed = True
+            return
+
+        profile_idx = _extract_profile_index(key)
+        if profile_idx is not None:
+            with self._lock:
+                ctrl_down = self._ctrl_pressed
+                cb = self.on_profile_hotkey
+            if ctrl_down and cb is not None:
+                cb(profile_idx)
+                return
+
         with self._lock:
             if name != self._hotkey or self._is_pressed:
                 return
@@ -107,6 +139,11 @@ class HotkeyManager:
 
     def _handle_key_release(self, key) -> None:
         name = _normalize_key_name(key)
+        if _is_ctrl_key(name):
+            with self._lock:
+                self._ctrl_pressed = False
+            return
+
         with self._lock:
             if name != self._hotkey:
                 return

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import tkinter as tk
-from typing import Callable
+from typing import Callable, List, Optional
 
 import customtkinter as ctk
 
 
 class MiniFloatingBar(ctk.CTkToplevel):
-    """Compact always-on-top draggable Mini Floating Bar for Windows."""
+    """Compact always-on-top draggable Mini Floating Bar for Windows with P1/P2/P3 profile switcher."""
 
     def __init__(
         self,
@@ -16,6 +16,7 @@ class MiniFloatingBar(ctk.CTkToplevel):
         on_fire_burst: Callable[[], None],
         on_toggle_overlay: Callable[[], None],
         on_expand: Callable[[], None],
+        on_select_profile: Optional[Callable[[int], None]] = None,
     ) -> None:
         super().__init__(parent)
         self.overrideredirect(True)
@@ -74,6 +75,24 @@ class MiniFloatingBar(ctk.CTkToplevel):
         )
         self.btn_burst.pack(side="left", padx=3, pady=6)
 
+        # Quick profile switcher P1/P2/P3
+        self.profile_btns: List[ctk.CTkButton] = []
+        if on_select_profile is not None:
+            for idx in range(3):
+                btn = ctk.CTkButton(
+                    container,
+                    text=f"P{idx + 1}",
+                    width=28,
+                    height=28,
+                    corner_radius=12,
+                    fg_color="#334155",
+                    hover_color="#475569",
+                    font=ctk.CTkFont(size=11, weight="bold"),
+                    command=lambda i=idx: on_select_profile(i),
+                )
+                btn.pack(side="left", padx=2, pady=6)
+                self.profile_btns.append(btn)
+
         self.btn_overlay = ctk.CTkButton(
             container,
             text="🎯",
@@ -111,7 +130,13 @@ class MiniFloatingBar(ctk.CTkToplevel):
         ny = self.winfo_y() + (event.y - self._drag_y)
         self.geometry(f"+{nx}+{ny}")
 
-    def update_state(self, running: bool, burst_count: int, overlay_on: bool) -> None:
+    def update_state(
+        self,
+        running: bool,
+        burst_count: int,
+        overlay_on: bool,
+        active_profile_idx: int = 0,
+    ) -> None:
         if running:
             self.btn_play.configure(text="■", fg_color="#dc2626", hover_color="#b91c1c")
         else:
@@ -121,3 +146,9 @@ class MiniFloatingBar(ctk.CTkToplevel):
             fg_color="#0284c7" if overlay_on else "#334155",
             hover_color="#0369a1" if overlay_on else "#475569",
         )
+        for idx, btn in enumerate(self.profile_btns):
+            active = idx == active_profile_idx
+            btn.configure(
+                fg_color="#0284c7" if active else "#334155",
+                hover_color="#0369a1" if active else "#475569",
+            )
