@@ -16,6 +16,8 @@ except Exception:  # pragma: no cover
     ImageDraw = None
 
 from core.engine import ClickEngine
+from ui.mini_bar import MiniFloatingBar
+from ui.overlay import TargetOverlayManager
 from core.hotkey_manager import SUPPORTED_HOTKEYS, HotkeyManager
 from core.models import (
     ActionType,
@@ -191,6 +193,8 @@ class AutoClickerApp(ctk.CTk):
         self.minsize(480, 580)
 
         self.config_data = AppConfig()
+        self.overlay_mgr = TargetOverlayManager(self)
+        self.mini_bar: Optional[MiniFloatingBar] = None
         self.tray_icon = None
         self._tray_thread: Optional[threading.Thread] = None
 
@@ -234,6 +238,16 @@ class AutoClickerApp(ctk.CTk):
             command=self._minimize_to_tray,
         ).pack(side="right", padx=4)
 
+        ctk.CTkButton(
+            top_bar,
+            text="↙ Mini Bar",
+            width=82,
+            height=28,
+            fg_color="#0284c7",
+            hover_color="#0369a1",
+            command=self._enter_mini_bar,
+        ).pack(side="right", padx=4)
+
         # Hotkey + Status Strip
         ctrl_bar = ctk.CTkFrame(self, corner_radius=10)
         ctrl_bar.pack(fill="x", padx=12, pady=4)
@@ -255,7 +269,7 @@ class AutoClickerApp(ctk.CTk):
         self.btn_start_stop.pack(side="right", padx=8, pady=6)
 
         # Tabs
-        self.tabs = ctk.CTkTabview(self, corner_radius=10)
+        self.tabs = ctk.CTkTabview(self, corner_radius=10, command=self._sync_target_overlay)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=6)
 
         self.tab_burst = self.tabs.add("Burst Click")
@@ -432,6 +446,15 @@ class AutoClickerApp(ctk.CTk):
         self.lst_targets.pack(fill="both", expand=True, padx=4, pady=4)
         self.lst_targets.bind("<Double-Button-1>", lambda _e: self._edit_selected_target())
 
+        overlay_row = ctk.CTkFrame(f, fg_color="transparent")
+        overlay_row.pack(fill="x", padx=6, pady=(0, 6))
+        self.sw_target_overlay = ctk.CTkSwitch(
+            overlay_row,
+            text="Hiển thị tâm ngắm mờ (Click-Through Overlay)",
+            command=self._sync_target_overlay,
+        )
+        self.sw_target_overlay.pack(side="left", padx=4)
+
     def _build_settings_tab(self) -> None:
         f = self.tab_settings
 
@@ -514,6 +537,7 @@ class AutoClickerApp(ctk.CTk):
         cfg.active_mode = self._current_tab_mode()
         cfg.hotkey = self.cmb_hotkey.get()
         cfg.always_on_top = bool(self.sw_topmost.get())
+        cfg.show_target_overlay = bool(self.sw_target_overlay.get())
 
         # Burst
         cfg.burst.count = int(self.ent_burst_count.get() or 50)
@@ -602,6 +626,11 @@ class AutoClickerApp(ctk.CTk):
         self._set_entry(self.ent_jitter_ms, str(cfg.anti_detection.time_jitter_ms))
         self._set_entry(self.ent_jitter_px, str(cfg.anti_detection.pos_jitter_px))
 
+        if cfg.show_target_overlay:
+            self.sw_target_overlay.select()
+        else:
+            self.sw_target_overlay.deselect()
+
         self._refresh_target_list()
         self._update_start_button_label()
 
@@ -620,6 +649,20 @@ class AutoClickerApp(ctk.CTk):
                 "end",
                 f"#{idx}{tag} ({t.x},{t.y}){extra} | {t.action} | {t.button} | {t.delay_ms}ms | x{t.repeats}",
             )
+        self._sync_target_overlay()
+
+    def _sync_target_overlay(self) -> None:
+        show = (
+            hasattr(self, "sw_target_overlay")
+            and bool(self.sw_target_overlay.get())
+            and self.tabs.get() == "Multi-Target"
+        )
+        self.overlay_mgr.sync(
+            self.config_data.targets,
+            visible=show,
+            running=self.engine.is_running,
+        )
+        self._sync_mini_bar()
 
     def _add_target(self) -> None:
         def _on_save(pt: TargetPoint) -> None:
@@ -759,6 +802,7 @@ class AutoClickerApp(ctk.CTk):
                 text_color="#4ade80" if running else "#38bdf8",
             )
             self._update_start_button_label(running)
+            self._sync_target_overlay()
         self.after(0, _update)
 
     def _on_engine_stats(self, clicks: int, cycles: int) -> None:
@@ -810,6 +854,46 @@ class AutoClickerApp(ctk.CTk):
     def _toggle_topmost(self) -> None:
         self.attributes("-topmost", bool(self.sw_topmost.get()))
 
+    def _enter_mini_bar(self) -> None:
+        if self.mini_bar is None:
+            self.mini_bar = MiniFloatingBar(
+                self,
+                on_toggle_start=self._toggle_start_stop,
+                on_fire_burst=self._fire_burst_now,
+                on_toggle_overlay=self._toggle_overlay_from_mini,
+                on_expand=self._exit_mini_bar,
+            )
+        self._sync_mini_bar()
+        self.withdraw()
+        self.mini_bar.deiconify()
+        self.mini_bar.lift()
+
+    def _exit_mini_bar(self) -> None:
+        if self.mini_bar is not None:
+            self.mini_bar.withdraw()
+        self.deiconify()
+        self.lift()
+
+    def _toggle_overlay_from_mini(self) -> None:
+        if self.sw_target_overlay.get():
+            self.sw_target_overlay.deselect()
+        else:
+            self.sw_target_overlay.select()
+        self._sync_target_overlay()
+
+    def _sync_mini_bar(self) -> None:
+        if self.mini_bar is None:
+            return
+        try:
+            count = int(self.ent_burst_count.get() or self.config_data.burst.count)
+        except ValueError:
+            count = self.config_data.burst.count
+        self.mini_bar.update_state(
+            running=self.engine.is_running,
+            burst_count=count,
+            overlay_on=bool(self.sw_target_overlay.get()),
+        )
+
     def _minimize_to_tray(self) -> None:
         if pystray is None or Image is None:
             self.iconify()
@@ -838,6 +922,12 @@ class AutoClickerApp(ctk.CTk):
 
     def _on_close(self) -> None:
         self.engine.stop()
+        self.overlay_mgr.clear()
+        if self.mini_bar is not None:
+            try:
+                self.mini_bar.destroy()
+            except Exception:
+                pass
         self.hotkeys.stop()
         if self.tray_icon:
             try:

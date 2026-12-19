@@ -13,6 +13,7 @@ import com.autoclicker.android.R
 import com.autoclicker.android.data.PresetRepository
 import com.autoclicker.android.databinding.ActivityMainBinding
 import com.autoclicker.android.model.StopConditionType
+import com.autoclicker.android.model.VolumeTriggerMode
 import com.autoclicker.android.service.AutoClickAccessibilityService
 import com.autoclicker.android.service.FloatingOverlayService
 
@@ -81,6 +82,10 @@ class MainActivity : AppCompatActivity() {
         binding.btnBurst50.setOnClickListener { binding.etBurstCount.setText("50") }
         binding.btnBurst100.setOnClickListener { binding.etBurstCount.setText("100") }
 
+        binding.rgVolumeTrigger.setOnCheckedChangeListener { _, _ ->
+            syncUiToConfig()
+        }
+
         binding.btnSavePreset.setOnClickListener {
             savePresetLauncher.launch("autoclick_preset.json")
         }
@@ -115,7 +120,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncUiToConfig() {
         val cfg = PresetRepository.activeConfig
-        cfg.burst.count = binding.etBurstCount.text.toString().toIntOrNull() ?: 50
+        cfg.burst.count = binding.etBurstCount.text.toString().toIntOrNull() ?: 100
         cfg.burst.delayMs = binding.etBurstDelay.text.toString().toLongOrNull() ?: 10L
 
         cfg.stopCondition.mode = when (binding.rgStopMode.checkedRadioButtonId) {
@@ -129,6 +134,12 @@ class MainActivity : AppCompatActivity() {
         cfg.antiDetection.enabled = binding.swAntiDetection.isChecked
         cfg.antiDetection.timeJitterMs = binding.etJitterMs.text.toString().toLongOrNull() ?: 15L
         cfg.antiDetection.posJitterPx = binding.etJitterPx.text.toString().toIntOrNull() ?: 5
+
+        cfg.volumeTriggerMode = when (binding.rgVolumeTrigger.checkedRadioButtonId) {
+            R.id.rbVolToggle -> VolumeTriggerMode.TOGGLE_AUTO
+            R.id.rbVolBurst -> VolumeTriggerMode.BURST_CLICK
+            else -> VolumeTriggerMode.OFF
+        }
 
         PresetRepository.updateConfig(cfg, this)
     }
@@ -149,6 +160,12 @@ class MainActivity : AppCompatActivity() {
         binding.swAntiDetection.isChecked = cfg.antiDetection.enabled
         binding.etJitterMs.setText(cfg.antiDetection.timeJitterMs.toString())
         binding.etJitterPx.setText(cfg.antiDetection.posJitterPx.toString())
+
+        when (cfg.volumeTriggerMode ?: VolumeTriggerMode.OFF) {
+            VolumeTriggerMode.TOGGLE_AUTO -> binding.rbVolToggle.isChecked = true
+            VolumeTriggerMode.BURST_CLICK -> binding.rbVolBurst.isChecked = true
+            VolumeTriggerMode.OFF -> binding.rbVolOff.isChecked = true
+        }
     }
 
     private fun refreshStatusUi() {

@@ -13,6 +13,12 @@ enum class StopConditionType {
     DURATION
 }
 
+enum class VolumeTriggerMode {
+    OFF,
+    TOGGLE_AUTO,
+    BURST_CLICK
+}
+
 data class TargetPoint(
     var id: Int = 1,
     var x: Float = 500f,
@@ -73,12 +79,16 @@ data class AppConfig(
     var burst: BurstConfig = BurstConfig(),
     var targets: MutableList<TargetPoint> = mutableListOf(TargetPoint(id = 1, x = 540f, y = 1000f)),
     var stopCondition: StopCondition = StopCondition(),
-    var antiDetection: AntiDetectionConfig = AntiDetectionConfig()
+    var antiDetection: AntiDetectionConfig = AntiDetectionConfig(),
+    var volumeTriggerMode: VolumeTriggerMode? = VolumeTriggerMode.OFF
 ) {
     fun normalized(): AppConfig {
         burst.normalized()
         stopCondition.normalized()
         antiDetection.normalized()
+        if (volumeTriggerMode == null) {
+            volumeTriggerMode = VolumeTriggerMode.OFF
+        }
         targets.forEachIndexed { index, target ->
             target.id = index + 1
             target.normalized()

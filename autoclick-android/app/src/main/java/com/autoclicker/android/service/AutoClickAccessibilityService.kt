@@ -6,13 +6,16 @@ import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import com.autoclicker.android.data.PresetRepository
 import com.autoclicker.android.model.ActionType
 import com.autoclicker.android.model.AntiDetectionConfig
 import com.autoclicker.android.model.AppConfig
 import com.autoclicker.android.model.StopCondition
 import com.autoclicker.android.model.StopConditionType
 import com.autoclicker.android.model.TargetPoint
+import com.autoclicker.android.model.VolumeTriggerMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +44,24 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Not needed; gesture dispatch is triggered directly by FloatingOverlayService.
+        // Not needed; gesture dispatch is triggered directly by FloatingOverlayService or Volume Key.
+    }
+
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        if (event == null || event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return super.onKeyEvent(event)
+        }
+        val mode = PresetRepository.activeConfig.volumeTriggerMode ?: VolumeTriggerMode.OFF
+        if (mode == VolumeTriggerMode.OFF || !FloatingOverlayService.isServiceRunning) {
+            return super.onKeyEvent(event)
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            mainHandler.post {
+                onVolumeDownTrigger?.invoke(mode)
+            }
+        }
+        // Consume both ACTION_DOWN and ACTION_UP so Android volume panel does not pop up
+        return true
     }
 
     override fun onInterrupt() {
@@ -228,6 +248,9 @@ class AutoClickAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: AutoClickAccessibilityService? = null
             private set
+
+        @Volatile
+        var onVolumeDownTrigger: ((VolumeTriggerMode) -> Unit)? = null
 
         fun isConnected(): Boolean = instance != null
     }

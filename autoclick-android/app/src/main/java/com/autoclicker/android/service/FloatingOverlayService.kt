@@ -11,15 +11,21 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -27,19 +33,32 @@ import androidx.core.app.NotificationCompat
 import com.autoclicker.android.R
 import com.autoclicker.android.data.PresetRepository
 import com.autoclicker.android.model.ActionType
+import com.autoclicker.android.model.StopConditionType
 import com.autoclicker.android.model.TargetPoint
+import com.autoclicker.android.model.VolumeTriggerMode
 import kotlin.math.abs
 
 class FloatingOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private var floatingBarView: View? = null
     private var floatingBarParams: WindowManager.LayoutParams? = null
+    private var miniBubbleView: View? = null
+    private var miniBubbleParams: WindowManager.LayoutParams? = null
+    private var quickSettingsView: View? = null
+    private var quickSettingsParams: WindowManager.LayoutParams? = null
     private val targetViews = mutableListOf<Pair<TargetPoint, View>>()
 
     private var isCollapsed = false
+    private var isMinimizedToBubble = false
+    private var isTargetsLocked = false
+    private var isAutoRunning = false
+
     private var tvPlayPause: TextView? = null
     private var tvBurstTrigger: TextView? = null
+    private var tvLockTargets: TextView? = null
     private var controlsContainer: LinearLayout? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -50,7 +69,16 @@ class FloatingOverlayService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startForegroundNotification()
         setupFloatingBar()
+        setupMiniBubble()
         syncTargetsFromConfig()
+
+        AutoClickAccessibilityService.onVolumeDownTrigger = { mode ->
+            when (mode) {
+                VolumeTriggerMode.TOGGLE_AUTO -> togglePlayPause()
+                VolumeTriggerMode.BURST_CLICK -> fireBurstOnFirstTarget()
+                VolumeTriggerMode.OFF -> Unit
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -59,6 +87,7 @@ class FloatingOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        AutoClickAccessibilityService.onVolumeDownTrigger = null
         AutoClickAccessibilityService.instance?.stopExecution()
         removeAllOverlays()
         isServiceRunning = false
@@ -109,7 +138,7 @@ class FloatingOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 24
-            y = 260
+            y = 220
         }
         floatingBarParams = params
 
@@ -119,6 +148,9 @@ class FloatingOverlayService : Service() {
         tvBurstTrigger = view.findViewById(R.id.btnBurstTrigger)
         val btnAdd = view.findViewById<TextView>(R.id.btnAddTarget)
         val btnRemove = view.findViewById<TextView>(R.id.btnRemoveTarget)
+        tvLockTargets = view.findViewById(R.id.btnLockTargets)
+        val btnQuickSettings = view.findViewById<TextView>(R.id.btnQuickSettings)
+        val btnMinimize = view.findViewById<TextView>(R.id.btnMinimize)
         val btnClose = view.findViewById<TextView>(R.id.btnCloseOverlay)
 
         // Drag floating bar via collapse handle
@@ -162,12 +194,347 @@ class FloatingOverlayService : Service() {
 
         tvPlayPause?.setOnClickListener { togglePlayPause() }
         tvBurstTrigger?.setOnClickListener { fireBurstOnFirstTarget() }
+        tvBurstTrigger?.setOnLongClickListener {
+            toggleQuickSettingsPopup()
+            true
+        }
         btnAdd.setOnClickListener { addNewTargetOverlay() }
         btnRemove.setOnClickListener { removeLastTargetOverlay() }
+        tvLockTargets?.setOnClickListener { toggleLockTargets() }
+        btnQuickSettings.setOnClickListener { toggleQuickSettingsPopup() }
+        btnMinimize.setOnClickListener { minimizeToBubble() }
         btnClose.setOnClickListener { stopSelf() }
 
         updateBurstBadge()
+        updateLockButtonUi()
         windowManager.addView(view, params)
+    }
+
+    // --------------------------------------------------------- In-Overlay Quick Settings Popup
+    private fun toggleQuickSettingsPopup() {
+        if (quickSettingsView != null) {
+            closeQuickSettingsPopup()
+        } else {
+            showQuickSettingsPopup()
+        }
+    }
+
+    @SuppressLint("InflateParams", "ClickableViewAccessibility")
+    private fun showQuickSettingsPopup() {
+        if (quickSettingsView != null) return
+        val cfg = PresetRepository.activeConfig
+        val view = LayoutInflater.from(this).inflate(R.layout.view_quick_settings_popup, null)
+        quickSettingsView = view
+
+        // Bắt đầu với FLAG_NOT_FOCUSABLE để không chiếm quyền điều khiển game
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+        quickSettingsParams = params
+
+        val btnClose = view.findViewById<TextView>(R.id.btnQuickClose)
+        val btn10 = view.findViewById<TextView>(R.id.btnQuickBurst10)
+        val btn50 = view.findViewById<TextView>(R.id.btnQuickBurst50)
+        val btn100 = view.findViewById<TextView>(R.id.btnQuickBurst100)
+        val etCount = view.findViewById<EditText>(R.id.etQuickBurstCount)
+        val btnDelayMinus5 = view.findViewById<TextView>(R.id.btnDelayMinus5)
+        val btnDelayPlus5 = view.findViewById<TextView>(R.id.btnDelayPlus5)
+        val etDelay = view.findViewById<EditText>(R.id.etQuickBurstDelay)
+        val rgStop = view.findViewById<RadioGroup>(R.id.rgQuickStopMode)
+        val rbInf = view.findViewById<RadioButton>(R.id.rbQuickInfinite)
+        val rbCyc = view.findViewById<RadioButton>(R.id.rbQuickCycles)
+        val rbDur = view.findViewById<RadioButton>(R.id.rbQuickDuration)
+        val tvStopLabel = view.findViewById<TextView>(R.id.tvQuickStopValueLabel)
+        val etStopValue = view.findViewById<EditText>(R.id.etQuickStopValue)
+        val btnApply = view.findViewById<TextView>(R.id.btnQuickApply)
+
+        etCount.setText(cfg.burst.count.toString())
+        etDelay.setText(cfg.burst.delayMs.toString())
+
+        fun refreshStopValueField(mode: StopConditionType) {
+            when (mode) {
+                StopConditionType.INFINITE -> {
+                    tvStopLabel.text = "Không giới hạn"
+                    etStopValue.isEnabled = false
+                    etStopValue.alpha = 0.4f
+                    etStopValue.setText("")
+                }
+                StopConditionType.CYCLES -> {
+                    tvStopLabel.text = "Số chu kỳ:"
+                    etStopValue.isEnabled = true
+                    etStopValue.alpha = 1.0f
+                    etStopValue.setText(cfg.stopCondition.maxCycles.toString())
+                }
+                StopConditionType.DURATION -> {
+                    tvStopLabel.text = "Số giây:"
+                    etStopValue.isEnabled = true
+                    etStopValue.alpha = 1.0f
+                    etStopValue.setText(cfg.stopCondition.durationSeconds.toString())
+                }
+            }
+        }
+
+        when (cfg.stopCondition.mode) {
+            StopConditionType.INFINITE -> rbInf.isChecked = true
+            StopConditionType.CYCLES -> rbCyc.isChecked = true
+            StopConditionType.DURATION -> rbDur.isChecked = true
+        }
+        refreshStopValueField(cfg.stopCondition.mode)
+
+        // Bật focusable động khi chạm vào ô nhập số, tắt ngay khi nhập xong
+        val editFields = listOf(etCount, etDelay, etStopValue)
+        editFields.forEach { et ->
+            et.setOnTouchListener { v, event ->
+                if (event.action == MotionEvent.ACTION_DOWN) {
+                    setQuickPopupFocusable(true, v)
+                }
+                false
+            }
+            et.setOnEditorActionListener { v, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    setQuickPopupFocusable(false, v)
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+
+        fun applyNow(closeAfter: Boolean) {
+            setQuickPopupFocusable(false, null)
+            cfg.burst.count = (etCount.text.toString().toIntOrNull() ?: cfg.burst.count).coerceIn(1, 10000)
+            cfg.burst.delayMs = (etDelay.text.toString().toLongOrNull() ?: cfg.burst.delayMs).coerceAtLeast(0L)
+            cfg.stopCondition.mode = when (rgStop.checkedRadioButtonId) {
+                R.id.rbQuickCycles -> StopConditionType.CYCLES
+                R.id.rbQuickDuration -> StopConditionType.DURATION
+                else -> StopConditionType.INFINITE
+            }
+            val stopVal = etStopValue.text.toString().toLongOrNull()
+            if (cfg.stopCondition.mode == StopConditionType.CYCLES && stopVal != null) {
+                cfg.stopCondition.maxCycles = stopVal.toInt().coerceAtLeast(1)
+            } else if (cfg.stopCondition.mode == StopConditionType.DURATION && stopVal != null) {
+                cfg.stopCondition.durationSeconds = stopVal.coerceAtLeast(1L)
+            }
+            PresetRepository.updateConfig(cfg, this)
+            updateBurstBadge()
+            if (closeAfter) {
+                closeQuickSettingsPopup()
+                Toast.makeText(
+                    this,
+                    "Đã áp dụng: Burst ${cfg.burst.count}x • ${cfg.burst.delayMs}ms",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        btn10.setOnClickListener {
+            etCount.setText("10")
+            applyNow(false)
+        }
+        btn50.setOnClickListener {
+            etCount.setText("50")
+            applyNow(false)
+        }
+        btn100.setOnClickListener {
+            etCount.setText("100")
+            applyNow(false)
+        }
+
+        btnDelayMinus5.setOnClickListener {
+            val cur = etDelay.text.toString().toLongOrNull() ?: cfg.burst.delayMs
+            val next = (cur - 5L).coerceAtLeast(0L)
+            etDelay.setText(next.toString())
+            applyNow(false)
+        }
+        btnDelayPlus5.setOnClickListener {
+            val cur = etDelay.text.toString().toLongOrNull() ?: cfg.burst.delayMs
+            val next = cur + 5L
+            etDelay.setText(next.toString())
+            applyNow(false)
+        }
+
+        rgStop.setOnCheckedChangeListener { _, checkedId ->
+            setQuickPopupFocusable(false, null)
+            val mode = when (checkedId) {
+                R.id.rbQuickCycles -> StopConditionType.CYCLES
+                R.id.rbQuickDuration -> StopConditionType.DURATION
+                else -> StopConditionType.INFINITE
+            }
+            refreshStopValueField(mode)
+        }
+
+        btnApply.setOnClickListener { applyNow(true) }
+        btnClose.setOnClickListener { closeQuickSettingsPopup() }
+
+        windowManager.addView(view, params)
+    }
+
+    private fun setQuickPopupFocusable(focusable: Boolean, targetEdit: View?) {
+        val view = quickSettingsView ?: return
+        val params = quickSettingsParams ?: return
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+
+        if (focusable) {
+            if ((params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0) {
+                params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                runCatching { windowManager.updateViewLayout(view, params) }
+            }
+            targetEdit?.post {
+                targetEdit.requestFocus()
+                imm.showSoftInput(targetEdit, InputMethodManager.SHOW_IMPLICIT)
+            }
+        } else {
+            val token = targetEdit?.windowToken ?: view.windowToken
+            if (token != null) {
+                imm.hideSoftInputFromWindow(token, 0)
+            }
+            if ((params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0) {
+                params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                runCatching { windowManager.updateViewLayout(view, params) }
+            }
+        }
+    }
+
+    private fun closeQuickSettingsPopup() {
+        quickSettingsView?.let {
+            setQuickPopupFocusable(false, null)
+            runCatching { windowManager.removeView(it) }
+        }
+        quickSettingsView = null
+        quickSettingsParams = null
+    }
+
+    // --------------------------------------------------------- Mini Floating Bubble (40dp x 40dp)
+    @SuppressLint("InflateParams", "ClickableViewAccessibility")
+    private fun setupMiniBubble() {
+        val view = LayoutInflater.from(this).inflate(R.layout.view_mini_bubble, null)
+        view.visibility = View.GONE
+        miniBubbleView = view
+
+        val bubbleSizePx = (MINI_BUBBLE_SIZE_DP * resources.displayMetrics.density).toInt()
+        val params = WindowManager.LayoutParams(
+            bubbleSizePx,
+            bubbleSizePx,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 24
+            y = 220
+        }
+        miniBubbleParams = params
+
+        var initialX = 0
+        var initialY = 0
+        var downX = 0f
+        var downY = 0f
+        var moved = false
+        var longPressTriggered = false
+
+        val longPressRunnable = Runnable {
+            if (!moved) {
+                longPressTriggered = true
+                fireBurstOnFirstTarget()
+                Toast.makeText(
+                    this,
+                    "⚡ Burst ${PresetRepository.activeConfig.burst.count}x!",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        view.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = params.x
+                    initialY = params.y
+                    downX = event.rawX
+                    downY = event.rawY
+                    moved = false
+                    longPressTriggered = false
+                    mainHandler.postDelayed(longPressRunnable, MINI_BUBBLE_LONG_PRESS_MS)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downX).toInt()
+                    val dy = (event.rawY - downY).toInt()
+                    if (abs(dx) > 8 || abs(dy) > 8) {
+                        moved = true
+                        mainHandler.removeCallbacks(longPressRunnable)
+                        params.x = initialX + dx
+                        params.y = initialY + dy
+                        windowManager.updateViewLayout(view, params)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    if (!moved && !longPressTriggered) {
+                        expandFromBubble()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    true
+                }
+                else -> false
+            }
+        }
+
+        windowManager.addView(view, params)
+    }
+
+    private fun minimizeToBubble() {
+        closeQuickSettingsPopup()
+        val bar = floatingBarView ?: return
+        val barLp = floatingBarParams ?: return
+        val bubble = miniBubbleView ?: return
+        val bubbleLp = miniBubbleParams ?: return
+
+        isMinimizedToBubble = true
+        bubbleLp.x = barLp.x
+        bubbleLp.y = barLp.y
+        bar.visibility = View.GONE
+        bubble.visibility = View.VISIBLE
+        runCatching { windowManager.updateViewLayout(bubble, bubbleLp) }
+    }
+
+    private fun expandFromBubble() {
+        val bar = floatingBarView ?: return
+        val barLp = floatingBarParams ?: return
+        val bubble = miniBubbleView ?: return
+        val bubbleLp = miniBubbleParams ?: return
+
+        isMinimizedToBubble = false
+        barLp.x = bubbleLp.x
+        barLp.y = bubbleLp.y
+        bubble.visibility = View.GONE
+        bar.visibility = View.VISIBLE
+        runCatching { windowManager.updateViewLayout(bar, barLp) }
+    }
+
+    // --------------------------------------------------------- Lock, Play & Auto-Fade Targets
+    private fun toggleLockTargets() {
+        isTargetsLocked = !isTargetsLocked
+        updateLockButtonUi()
+        applyTargetOverlayStates()
+        val msg = if (isTargetsLocked) "🔒 Đã khóa vị trí tâm ngắm" else "🔓 Đã mở khóa tâm ngắm"
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateLockButtonUi() {
+        tvLockTargets?.text = if (isTargetsLocked) "🔒" else "🔓"
+        tvLockTargets?.setTextColor(
+            getColor(if (isTargetsLocked) R.color.accent_amber else R.color.text_primary)
+        )
     }
 
     private fun updateBurstBadge() {
@@ -184,6 +551,7 @@ class FloatingOverlayService : Service() {
         if (acc.isRunning) {
             acc.stopExecution { running -> updatePlayStateUi(running) }
         } else {
+            closeQuickSettingsPopup()
             if (targetViews.isEmpty()) addNewTargetOverlay()
             acc.startLoop(PresetRepository.activeConfig) { running -> updatePlayStateUi(running) }
         }
@@ -199,6 +567,7 @@ class FloatingOverlayService : Service() {
             acc.stopExecution { running -> updatePlayStateUi(running) }
             return
         }
+        closeQuickSettingsPopup()
         if (targetViews.isEmpty()) addNewTargetOverlay()
         val firstTarget = PresetRepository.activeConfig.targets.firstOrNull() ?: return
         acc.triggerBurst(PresetRepository.activeConfig, firstTarget) { running ->
@@ -207,14 +576,22 @@ class FloatingOverlayService : Service() {
     }
 
     private fun updatePlayStateUi(running: Boolean) {
+        isAutoRunning = running
         tvPlayPause?.text = if (running) "❚❚" else "▶"
         tvPlayPause?.setTextColor(
             getColor(if (running) R.color.accent_red else R.color.accent_green)
         )
-        // Make target markers non-touchable while clicking so taps pass through to underlying app
+        applyTargetOverlayStates()
+    }
+
+    private fun applyTargetOverlayStates() {
+        val passThrough = isAutoRunning || isTargetsLocked
+        val targetAlpha = if (isAutoRunning) RUNNING_TARGET_ALPHA else 1.0f
+
         targetViews.forEach { (_, markerView) ->
+            markerView.alpha = targetAlpha
             val lp = markerView.layoutParams as WindowManager.LayoutParams
-            lp.flags = if (running) {
+            lp.flags = if (passThrough) {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             } else {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -223,12 +600,14 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    // --------------------------------------------------------- Target Overlays CRUD
     private fun syncTargetsFromConfig() {
         val cfg = PresetRepository.activeConfig
         if (cfg.targets.isEmpty()) {
             cfg.targets.add(TargetPoint(id = 1, x = 500f, y = 900f))
         }
         cfg.targets.forEach { point -> attachTargetMarkerView(point) }
+        applyTargetOverlayStates()
     }
 
     private fun addNewTargetOverlay() {
@@ -243,6 +622,7 @@ class FloatingOverlayService : Service() {
         cfg.targets.add(point)
         PresetRepository.saveDefault(this)
         attachTargetMarkerView(point)
+        applyTargetOverlayStates()
     }
 
     private fun removeLastTargetOverlay() {
@@ -250,6 +630,20 @@ class FloatingOverlayService : Service() {
         val (point, view) = targetViews.removeAt(targetViews.lastIndex)
         runCatching { windowManager.removeView(view) }
         PresetRepository.activeConfig.targets.remove(point)
+        PresetRepository.saveDefault(this)
+    }
+
+    private fun removeSpecificTarget(point: TargetPoint) {
+        val idx = targetViews.indexOfFirst { it.first === point }
+        if (idx < 0) return
+        val (_, view) = targetViews.removeAt(idx)
+        runCatching { windowManager.removeView(view) }
+        PresetRepository.activeConfig.targets.remove(point)
+        // Đánh lại số thứ tự 1, 2, 3... cho các tâm ngắm còn lại
+        targetViews.forEachIndexed { i, (pt, markerView) ->
+            pt.id = i + 1
+            markerView.findViewById<TextView>(R.id.tvTargetIndex)?.text = pt.id.toString()
+        }
         PresetRepository.saveDefault(this)
     }
 
@@ -281,6 +675,7 @@ class FloatingOverlayService : Service() {
         var moved = false
 
         markerView.setOnTouchListener { _, event ->
+            if (isTargetsLocked || isAutoRunning) return@setOnTouchListener false
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initX = params.x
@@ -360,6 +755,9 @@ class FloatingOverlayService : Service() {
                 point.normalized()
                 PresetRepository.saveDefault(this)
             }
+            .setNeutralButton("Xóa điểm") { _, _ ->
+                removeSpecificTarget(point)
+            }
             .setNegativeButton("Hủy", null)
             .create()
 
@@ -368,8 +766,11 @@ class FloatingOverlayService : Service() {
     }
 
     private fun removeAllOverlays() {
+        closeQuickSettingsPopup()
         floatingBarView?.let { runCatching { windowManager.removeView(it) } }
         floatingBarView = null
+        miniBubbleView?.let { runCatching { windowManager.removeView(it) } }
+        miniBubbleView = null
         targetViews.forEach { (_, v) -> runCatching { windowManager.removeView(v) } }
         targetViews.clear()
     }
@@ -377,6 +778,9 @@ class FloatingOverlayService : Service() {
     companion object {
         private const val NOTIFICATION_ID = 1042
         private const val TARGET_SIZE_DP = 48
+        private const val MINI_BUBBLE_SIZE_DP = 40
+        private const val MINI_BUBBLE_LONG_PRESS_MS = 450L
+        private const val RUNNING_TARGET_ALPHA = 0.25f
 
         @Volatile
         var isServiceRunning: Boolean = false

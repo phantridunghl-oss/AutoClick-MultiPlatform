@@ -406,6 +406,70 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- Hardware Volume Key Trigger Card -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            app:cardBackgroundColor="@color/surface_dark"
+            app:cardCornerRadius="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="4. Kích hoạt bằng phím cứng (Volume Trigger)"
+                    android:textColor="@color/accent_sky"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Chỉ hoạt động khi Thanh điều khiển nổi đang bật. Khi tắt thanh nổi hoặc chọn Tắt, nút âm lượng hoạt động bình thường."
+                    android:textColor="#94A3B8"
+                    android:textSize="12sp" />
+
+                <RadioGroup
+                    android:id="@+id/rgVolumeTrigger"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="vertical">
+
+                    <RadioButton
+                        android:id="@+id/rbVolOff"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="Tắt (Chỉ dùng nút trên màn hình)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbVolToggle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Bấm nút Giảm âm lượng (Volume Down) -> Bật/Tắt Auto Click"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbVolBurst"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Bấm nút Giảm âm lượng (Volume Down) -> Bắn ngay 1 chuỗi Burst Click"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+                </RadioGroup>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <!-- Presets Card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
@@ -423,7 +487,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="4. Lưu &amp; Tải Kịch bản (JSON Preset)"
+                    android:text="5. Lưu &amp; Tải Kịch bản (JSON Preset)"
                     android:textColor="@color/accent_sky"
                     android:textStyle="bold" />
 
