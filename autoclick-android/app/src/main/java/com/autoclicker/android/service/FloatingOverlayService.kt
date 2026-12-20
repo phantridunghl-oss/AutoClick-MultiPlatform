@@ -39,6 +39,7 @@ import com.autoclicker.android.model.ActionType
 import com.autoclicker.android.model.StopConditionType
 import com.autoclicker.android.model.TargetPoint
 import com.autoclicker.android.model.VolumeTriggerMode
+import com.autoclicker.android.util.AppUpdater
 import kotlin.math.abs
 
 class FloatingOverlayService : Service() {
@@ -125,7 +126,7 @@ class FloatingOverlayService : Service() {
             nm.createNotificationChannel(channel)
         }
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("AutoClicker Pro v1.2.3 đang chạy")
+            .setContentTitle("AutoClicker Pro v${AppUpdater.CURRENT_VERSION} đang chạy")
             .setContentText("Thanh điều khiển nổi đang hiển thị trên màn hình")
             .setSmallIcon(R.drawable.ic_app_logo)
             .setOngoing(true)
@@ -292,6 +293,7 @@ class FloatingOverlayService : Service() {
         btnMinimize.setOnClickListener { minimizeToBubble() }
         btnClose.setOnClickListener { stopSelf() }
 
+        updatePlayStateUi(false)
         updateBurstBadge()
         updateLockButtonUi()
         windowManager.addView(view, params)
@@ -348,7 +350,6 @@ class FloatingOverlayService : Service() {
         val btnStopInfinite = view.findViewById<TextView>(R.id.btnStopInfinite)
         val btnStopCycles = view.findViewById<TextView>(R.id.btnStopCycles)
         val btnStopDuration = view.findViewById<TextView>(R.id.btnStopDuration)
-        val btnStopClicks = view.findViewById<TextView>(R.id.btnStopClicks)
         val tvStopLabel = view.findViewById<TextView>(R.id.tvQuickStopValueLabel)
         val etStopValue = view.findViewById<EditText>(R.id.etQuickStopValue)
         val btnApply = view.findViewById<TextView>(R.id.btnQuickApply)
@@ -370,10 +371,13 @@ class FloatingOverlayService : Service() {
             val chips = listOf(btnProfile1 to 0, btnProfile2 to 1, btnProfile3 to 2)
             chips.forEach { (chip, idx) ->
                 val active = idx == activeIdx
-                chip.setBackgroundResource(
-                    if (active) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
-                )
-                chip.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFF8FAFC.toInt())
+                if (active) {
+                    chip.setBackgroundResource(R.drawable.bg_segmented_active)
+                    chip.setTextColor(0xFFFFFFFF.toInt())
+                } else {
+                    chip.background = null
+                    chip.setTextColor(getColor(R.color.text_secondary))
+                }
             }
         }
 
@@ -394,15 +398,17 @@ class FloatingOverlayService : Service() {
             val mapping = listOf(
                 btnStopInfinite to StopConditionType.INFINITE,
                 btnStopCycles to StopConditionType.CYCLES,
-                btnStopDuration to StopConditionType.DURATION,
-                btnStopClicks to StopConditionType.MAX_CLICKS
+                btnStopDuration to StopConditionType.DURATION
             )
             mapping.forEach { (chip, m) ->
                 val active = m == mode
-                chip.setBackgroundResource(
-                    if (active) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
-                )
-                chip.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFF8FAFC.toInt())
+                if (active) {
+                    chip.setBackgroundResource(R.drawable.bg_segmented_active)
+                    chip.setTextColor(0xFFFFFFFF.toInt())
+                } else {
+                    chip.background = null
+                    chip.setTextColor(getColor(R.color.text_secondary))
+                }
             }
             when (mode) {
                 StopConditionType.INFINITE -> {
@@ -545,10 +551,6 @@ class FloatingOverlayService : Service() {
         btnStopDuration.setOnClickListener {
             setQuickPopupFocusable(false, null)
             updateStopModeChips(StopConditionType.DURATION)
-        }
-        btnStopClicks.setOnClickListener {
-            setQuickPopupFocusable(false, null)
-            updateStopModeChips(StopConditionType.MAX_CLICKS)
         }
 
         btnApply.setOnClickListener { applyNow(true) }
@@ -723,7 +725,7 @@ class FloatingOverlayService : Service() {
 
     private fun updateBurstBadge() {
         val count = PresetRepository.activeConfig.burst.count
-        tvBurstTrigger?.text = "⚡${count}x"
+        tvBurstTrigger?.text = if (count >= 1000) "⚡1K+" else "⚡$count"
     }
 
     private fun togglePlayPause() {
@@ -762,9 +764,10 @@ class FloatingOverlayService : Service() {
     private fun updatePlayStateUi(running: Boolean) {
         isAutoRunning = running
         tvPlayPause?.text = if (running) "❚❚" else "▶"
-        tvPlayPause?.setTextColor(
-            getColor(if (running) R.color.accent_red else R.color.accent_green)
+        tvPlayPause?.setBackgroundResource(
+            if (running) R.drawable.bg_floating_play_active else R.drawable.bg_floating_play_stopped
         )
+        tvPlayPause?.setTextColor(Color.WHITE)
         applyTargetOverlayStates()
     }
 
@@ -959,7 +962,7 @@ class FloatingOverlayService : Service() {
             text = "${point.id}B"
             gravity = Gravity.CENTER
             textSize = 11f
-            setTextColor(Color.parseColor("#0F172A"))
+            setTextColor(Color.parseColor("#090D16"))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1100,8 +1103,8 @@ class FloatingOverlayService : Service() {
         private const val MINI_BUBBLE_LONG_PRESS_MS = 450L
         private const val RUNNING_TARGET_ALPHA = 0.25f
         private const val DRAG_THRESHOLD_PX = 10
-        private const val QUICK_POPUP_WIDTH_DP = 300
-        private const val QUICK_POPUP_MAX_HEIGHT_DP = 420
+        private const val QUICK_POPUP_WIDTH_DP = 316
+        private const val QUICK_POPUP_MAX_HEIGHT_DP = 460
 
         @Volatile
         var isServiceRunning: Boolean = false

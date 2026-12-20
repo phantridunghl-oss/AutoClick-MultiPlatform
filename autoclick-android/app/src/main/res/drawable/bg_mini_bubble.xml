@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="oval">
-    <size
-        android:width="40dp"
-        android:height="40dp" />
-    <solid android:color="#E60F172A" />
-    <stroke
-        android:width="2dp"
-        android:color="#F59E0B" />
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <size
+                android:width="40dp"
+                android:height="40dp" />
+            <solid android:color="#E60F172A" />
+            <stroke
+                android:width="2dp"
+                android:color="#06B6D4" />
+        </shape>
+    </item>
+</layer-list>

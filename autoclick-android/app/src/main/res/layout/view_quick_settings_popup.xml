@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="300dp"
+    android:layout_width="316dp"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_popup_card"
     android:orientation="vertical"
-    android:padding="14dp">
+    android:padding="16dp">
 
     <!-- Draggable Title Header -->
     <LinearLayout
@@ -13,27 +13,27 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="6dp">
+        android:paddingBottom="10dp">
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:singleLine="true"
-            android:text="⚙ Cài đặt nhanh  (kéo để di chuyển)"
-            android:textColor="#38BDF8"
-            android:textSize="13sp"
+            android:text="⚙ Cài đặt nhanh"
+            android:textColor="@color/accent_cyan"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnQuickClose"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:background="@drawable/bg_floating_btn"
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="✕"
-            android:textColor="#DC2626"
+            android:textColor="@color/accent_red"
             android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -55,22 +55,24 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:text="Chuyển nhanh Profile"
-                android:textColor="#94A3B8"
-                android:textSize="12sp" />
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_segmented_track"
+                android:orientation="horizontal"
+                android:padding="3dp">
 
                 <TextView
                     android:id="@+id/btnProfile1"
                     android:layout_width="0dp"
-                    android:layout_height="32dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="34dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_chip_selected"
+                    android:background="@drawable/bg_segmented_active"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="P1"
@@ -81,27 +83,24 @@
                 <TextView
                     android:id="@+id/btnProfile2"
                     android:layout_width="0dp"
-                    android:layout_height="32dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="34dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_chip_unselected"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="P2"
-                    android:textColor="#F8FAFC"
+                    android:textColor="@color/text_secondary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/btnProfile3"
                     android:layout_width="0dp"
-                    android:layout_height="32dp"
+                    android:layout_height="34dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_chip_unselected"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="P3"
-                    android:textColor="#F8FAFC"
+                    android:textColor="@color/text_secondary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -110,55 +109,56 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="14dp"
                 android:text="Số lần Burst Click (1 - 10.000)"
-                android:textColor="#94A3B8"
-                android:textSize="12sp" />
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:orientation="horizontal">
 
                 <TextView
                     android:id="@+id/btnQuickBurst10"
                     android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_chip_unselected"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="10x"
-                    android:textColor="#F8FAFC"
+                    android:textColor="@color/text_primary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/btnQuickBurst50"
                     android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_chip_unselected"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="50x"
-                    android:textColor="#F8FAFC"
+                    android:textColor="@color/text_primary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/btnQuickBurst100"
                     android:layout_width="0dp"
-                    android:layout_height="34dp"
+                    android:layout_height="36dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_chip_unselected"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="100x"
-                    android:textColor="#F8FAFC"
+                    android:textColor="@color/text_primary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -166,153 +166,142 @@
             <EditText
                 android:id="@+id/etQuickBurstCount"
                 android:layout_width="match_parent"
-                android:layout_height="38dp"
-                android:layout_marginTop="6dp"
-                android:background="@drawable/bg_chip_unselected"
+                android:layout_height="42dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_input_field"
                 android:gravity="center"
-                android:hint="Nhập số lần Burst tùy chỉnh (1 - 10.000)"
+                android:hint="Nhập số lần Burst (1 - 10.000)"
                 android:imeOptions="actionDone"
                 android:inputType="number"
-                android:paddingHorizontal="10dp"
+                android:paddingHorizontal="12dp"
                 android:singleLine="true"
-                android:textColor="#F8FAFC"
-                android:textColorHint="#94A3B8"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_secondary"
                 android:textSize="13sp" />
 
             <!-- 2. Delay (ms) with -5ms / +5ms -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="14dp"
                 android:text="Độ trễ giữa các lần chạm (ms)"
-                android:textColor="#94A3B8"
-                android:textSize="12sp" />
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <TextView
                     android:id="@+id/btnDelayMinus5"
-                    android:layout_width="60dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_width="64dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="8dp"
                     android:background="@drawable/bg_chip_unselected"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="-5ms"
-                    android:textColor="#F8FAFC"
+                    android:textColor="@color/text_primary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <EditText
                     android:id="@+id/etQuickBurstDelay"
                     android:layout_width="0dp"
-                    android:layout_height="36dp"
+                    android:layout_height="42dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_chip_unselected"
+                    android:background="@drawable/bg_input_field"
                     android:gravity="center"
                     android:hint="10"
                     android:imeOptions="actionDone"
                     android:inputType="number"
-                    android:paddingHorizontal="8dp"
+                    android:paddingHorizontal="10dp"
                     android:singleLine="true"
-                    android:textColor="#F8FAFC"
-                    android:textColorHint="#94A3B8"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
                     android:textSize="13sp" />
 
                 <TextView
                     android:id="@+id/btnDelayPlus5"
-                    android:layout_width="60dp"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_width="64dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="8dp"
                     android:background="@drawable/bg_chip_unselected"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="+5ms"
-                    android:textColor="#F8FAFC"
+                    android:textColor="@color/text_primary"
                     android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- 3. Stop Condition (4 equal-width tabs: Vô hạn / Chu kỳ / Giây / Clicks) -->
+            <!-- 3. Stop Condition: Modern 3-option Segmented Tab (Vô hạn / Chu kỳ / Giây) -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="14dp"
                 android:text="Chế độ dừng"
-                android:textColor="#94A3B8"
-                android:textSize="12sp" />
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_segmented_track"
+                android:orientation="horizontal"
+                android:padding="3dp">
 
                 <TextView
                     android:id="@+id/btnStopInfinite"
                     android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_height="36dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_chip_selected"
+                    android:background="@drawable/bg_segmented_active"
+                    android:ellipsize="none"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="Vô hạn"
                     android:textColor="#FFFFFF"
-                    android:textSize="11sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/btnStopCycles"
                     android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_height="36dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_chip_unselected"
+                    android:ellipsize="none"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="Chu kỳ"
-                    android:textColor="#F8FAFC"
-                    android:textSize="11sp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/btnStopDuration"
                     android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_height="36dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_chip_unselected"
+                    android:ellipsize="none"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="Giây"
-                    android:textColor="#F8FAFC"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/btnStopClicks"
-                    android:layout_width="0dp"
-                    android:layout_height="34dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_chip_unselected"
-                    android:gravity="center"
-                    android:singleLine="true"
-                    android:text="Clicks"
-                    android:textColor="#F8FAFC"
-                    android:textSize="11sp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="10dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -320,25 +309,25 @@
                     android:id="@+id/tvQuickStopValueLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
+                    android:layout_marginEnd="10dp"
                     android:text="Giá trị dừng:"
-                    android:textColor="#94A3B8"
+                    android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
                 <EditText
                     android:id="@+id/etQuickStopValue"
                     android:layout_width="0dp"
-                    android:layout_height="36dp"
+                    android:layout_height="42dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_chip_unselected"
+                    android:background="@drawable/bg_input_field"
                     android:gravity="center"
                     android:hint="100"
                     android:imeOptions="actionDone"
                     android:inputType="number"
-                    android:paddingHorizontal="8dp"
+                    android:paddingHorizontal="10dp"
                     android:singleLine="true"
-                    android:textColor="#F8FAFC"
-                    android:textColorHint="#94A3B8"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
                     android:textSize="13sp" />
             </LinearLayout>
 
@@ -346,12 +335,12 @@
             <TextView
                 android:id="@+id/btnQuickApply"
                 android:layout_width="match_parent"
-                android:layout_height="38dp"
-                android:layout_marginTop="12dp"
+                android:layout_height="44dp"
+                android:layout_marginTop="16dp"
                 android:background="@drawable/bg_burst_btn"
                 android:gravity="center"
-                android:text="✓ Áp dụng ngay"
-                android:textColor="#0F172A"
+                android:text="✓ ÁP DỤNG NGAY"
+                android:textColor="@color/bg_dark"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>

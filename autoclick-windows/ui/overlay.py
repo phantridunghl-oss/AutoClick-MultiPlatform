@@ -15,7 +15,7 @@ WS_EX_TRANSPARENT = 0x00000020
 WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TOOLWINDOW = 0x00000080
 
-MARKER_SIZE = 42
+MARKER_SIZE = 44
 CHROMA_KEY = "#010203"
 
 
@@ -36,10 +36,10 @@ def _apply_click_through(window: tk.Toplevel) -> None:
 
 
 class TargetOverlayManager:
-    """Manages click-through, auto-fading circular target overlays on Windows."""
+    """Manages click-through, auto-fading cyber double-ring target overlays on Windows."""
 
-    IDLE_ALPHA = 0.72
-    RUNNING_ALPHA = 0.25
+    IDLE_ALPHA = 0.80
+    RUNNING_ALPHA = 0.28
 
     def __init__(self, root: tk.Misc) -> None:
         self._root = root
@@ -84,20 +84,33 @@ class TargetOverlayManager:
                     bd=0,
                 )
                 canvas.pack(fill="both", expand=True)
+
+                # Outer glowing cyan ring
+                outer_color = "#06B6D4" if not running else "#F8FAFC"
                 canvas.create_oval(
-                    3,
-                    3,
-                    MARKER_SIZE - 3,
-                    MARKER_SIZE - 3,
-                    fill="#1E293B",
-                    outline="#38BDF8" if not running else "#FFFFFF",
-                    width=2.5,
+                    2,
+                    2,
+                    MARKER_SIZE - 2,
+                    MARKER_SIZE - 2,
+                    fill="",
+                    outline=outer_color,
+                    width=2.0,
+                )
+                # Inner dark core ring
+                canvas.create_oval(
+                    7,
+                    7,
+                    MARKER_SIZE - 7,
+                    MARKER_SIZE - 7,
+                    fill="#0F172A",
+                    outline="#334155",
+                    width=1.0,
                 )
                 canvas.create_text(
                     half,
                     half,
                     text=str(idx),
-                    fill="#FFFFFF",
+                    fill="#F8FAFC",
                     font=("Segoe UI", 11, "bold"),
                 )
 

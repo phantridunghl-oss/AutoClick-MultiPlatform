@@ -10,9 +10,13 @@
         android:layout_height="48dp"
         android:gravity="center"
         android:includeFontPadding="false"
+        android:shadowColor="#B3000000"
+        android:shadowDx="0"
+        android:shadowDy="1"
+        android:shadowRadius="2"
         android:text="1"
         android:textColor="#FFFFFF"
-        android:textSize="16sp"
+        android:textSize="15sp"
         android:textStyle="bold" />
 
 </FrameLayout>

@@ -3,6 +3,7 @@ package com.autoclicker.android.ui
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -284,10 +285,13 @@ class MainActivity : AppCompatActivity() {
         )
         chips.forEach { (chip, idx) ->
             val active = idx == activeIdx
-            chip.setBackgroundResource(
-                if (active) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
-            )
-            chip.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFF8FAFC.toInt())
+            if (active) {
+                chip.setBackgroundResource(R.drawable.bg_segmented_active)
+                chip.setTextColor(0xFFFFFFFF.toInt())
+            } else {
+                chip.background = null
+                chip.setTextColor(getColor(R.color.text_secondary))
+            }
         }
     }
 
@@ -366,26 +370,36 @@ class MainActivity : AppCompatActivity() {
         val hasOverlay = Settings.canDrawOverlays(this)
         val hasAcc = AutoClickAccessibilityService.isConnected()
 
+        binding.viewAccessibilityDot.setBackgroundResource(
+            if (hasAcc) R.drawable.bg_status_dot_on else R.drawable.bg_status_dot_off
+        )
+        binding.tvAccessibilityStatus.text =
+            if (hasAcc) "Dịch vụ Trợ năng: Đang hoạt động"
+            else "Dịch vụ Trợ năng: Chưa bật"
+        binding.tvAccessibilityStatus.setTextColor(
+            getColor(if (hasAcc) R.color.accent_green else R.color.text_primary)
+        )
+        binding.btnGrantAccessibility.text = if (hasAcc) "Cài đặt" else "Bật ngay"
+        binding.btnGrantAccessibility.backgroundTintList = ColorStateList.valueOf(
+            getColor(if (hasAcc) R.color.surface_elevated else R.color.accent_cyan)
+        )
+
+        binding.viewOverlayDot.setBackgroundResource(
+            if (hasOverlay) R.drawable.bg_status_dot_on else R.drawable.bg_status_dot_off
+        )
         binding.tvOverlayStatus.text =
-            if (hasOverlay) "Hiển thị trên ứng dụng khác: ✓ Đã cấp"
-            else "Hiển thị trên ứng dụng khác: ✕ Chưa cấp"
+            if (hasOverlay) "Quyền hiển thị nổi: Đã cấp"
+            else "Quyền hiển thị nổi: Chưa cấp"
         binding.tvOverlayStatus.setTextColor(
             getColor(if (hasOverlay) R.color.accent_green else R.color.text_primary)
         )
 
-        binding.tvAccessibilityStatus.text =
-            if (hasAcc) "Dịch vụ Hỗ trợ (Accessibility): ✓ Đang hoạt động"
-            else "Dịch vụ Hỗ trợ (Accessibility): ✕ Chưa bật"
-        binding.tvAccessibilityStatus.setTextColor(
-            getColor(if (hasAcc) R.color.accent_green else R.color.text_primary)
-        )
-
         val running = FloatingOverlayService.isServiceRunning
         binding.btnToggleOverlay.text =
-            if (running) "■ Tắt Thanh Điều Khiển Nổi"
-            else "▶ Bật Thanh Điều Khiển Nổi (Overlay)"
-        binding.btnToggleOverlay.setBackgroundColor(
-            getColor(if (running) R.color.accent_red else R.color.accent_green)
+            if (running) "■ TẮT THANH ĐIỀU KHIỂN NỔI"
+            else "BẬT THANH ĐIỀU KHIỂN NỔI"
+        binding.btnToggleOverlay.backgroundTintList = ColorStateList.valueOf(
+            getColor(if (running) R.color.accent_red else R.color.accent_cyan)
         )
     }
 }

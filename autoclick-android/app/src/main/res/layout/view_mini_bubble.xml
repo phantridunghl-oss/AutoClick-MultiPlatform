@@ -12,8 +12,8 @@
         android:gravity="center"
         android:includeFontPadding="false"
         android:text="⚡"
-        android:textColor="#F59E0B"
-        android:textSize="18sp"
+        android:textColor="@color/accent_amber"
+        android:textSize="17sp"
         android:textStyle="bold" />
 
 </FrameLayout>
