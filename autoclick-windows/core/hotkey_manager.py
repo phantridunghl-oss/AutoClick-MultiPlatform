@@ -81,7 +81,7 @@ def _normalize_mouse_button(button) -> str:
 
 
 class HotkeyManager:
-    """Global keyboard & mouse listener supporting trigger hotkey, Ctrl+1/2/3 profile switch, and Location Picker."""
+    """Global keyboard & mouse listener supporting trigger hotkey, Burst, F9 Macro Record, Ctrl+1/2/3, and Location Picker."""
 
     def __init__(
         self,
@@ -91,10 +91,12 @@ class HotkeyManager:
         on_profile_hotkey: Optional[Callable[[int], None]] = None,
         burst_hotkey: str = "",
         on_burst_press: Optional[Callable[[], None]] = None,
+        on_record_hotkey: Optional[Callable[[], None]] = None,
     ) -> None:
         self._hotkey = _canon(hotkey)
         self._burst_hotkey = _canon(burst_hotkey)
         self.on_burst_press = on_burst_press
+        self.on_record_hotkey = on_record_hotkey
         self._bind_callback: Optional[Callable[[str], None]] = None
         self._swallow: Optional[str] = None
         self.on_trigger_press = on_trigger_press
@@ -200,6 +202,11 @@ class HotkeyManager:
                 cb(profile_idx)
                 return
 
+        if name == "F9" and name != self._hotkey and name != self._burst_hotkey:
+            if self.on_record_hotkey:
+                self.on_record_hotkey()
+                return
+
         with self._lock:
             is_burst = bool(self._burst_hotkey) and name == self._burst_hotkey and name != self._hotkey
             if is_burst:
@@ -244,7 +251,6 @@ class HotkeyManager:
                 return
             if self._bind_callback is not None:
                 return
-        # Handle Pick Location mode first
         if pressed and getattr(button, "name", "") == "left":
             cb = None
             with self._lock:

@@ -41,6 +41,43 @@ class StopConditionType(str, Enum):
     MAX_CLICKS = "max_clicks"
 
 
+class PixelTriggerMode(str, Enum):
+    MATCH_COLOR = "match_color"
+    COLOR_CHANGED = "color_changed"
+
+
+@dataclass
+class PixelTriggerConfig:
+    enabled: bool = False
+    x: int = 500
+    y: int = 500
+    target_r: int = 6
+    target_g: int = 182
+    target_b: int = 212
+    tolerance: int = 15
+    mode: str = PixelTriggerMode.MATCH_COLOR.value
+    action_mode: str = "burst"  # "click" or "burst"
+    poll_interval_ms: int = 25
+
+    def clamp(self) -> "PixelTriggerConfig":
+        self.x = max(0, int(self.x))
+        self.y = max(0, int(self.y))
+        self.target_r = max(0, min(255, int(self.target_r)))
+        self.target_g = max(0, min(255, int(self.target_g)))
+        self.target_b = max(0, min(255, int(self.target_b)))
+        self.tolerance = max(0, min(100, int(self.tolerance)))
+        self.poll_interval_ms = max(5, min(2000, int(self.poll_interval_ms)))
+        if self.mode not in (PixelTriggerMode.MATCH_COLOR.value, PixelTriggerMode.COLOR_CHANGED.value):
+            self.mode = PixelTriggerMode.MATCH_COLOR.value
+        if self.action_mode not in ("click", "burst"):
+            self.action_mode = "burst"
+        return self
+
+    @property
+    def hex_color(self) -> str:
+        return f"#{self.target_r:02X}{self.target_g:02X}{self.target_b:02X}"
+
+
 @dataclass
 class TargetPoint:
     x: int = 500
@@ -143,19 +180,23 @@ class AppConfig:
     burst_hotkey: str = ""
     always_on_top: bool = True
     show_target_overlay: bool = True
+    countdown_seconds: int = 0
     burst: BurstConfig = field(default_factory=BurstConfig)
     single: SingleTargetConfig = field(default_factory=SingleTargetConfig)
     targets: List[TargetPoint] = field(default_factory=list)
     stop_condition: StopCondition = field(default_factory=StopCondition)
     anti_detection: AntiDetectionConfig = field(default_factory=AntiDetectionConfig)
     window_lock: WindowLockConfig = field(default_factory=WindowLockConfig)
+    pixel_trigger: PixelTriggerConfig = field(default_factory=PixelTriggerConfig)
 
     def normalize(self) -> "AppConfig":
+        self.countdown_seconds = max(0, min(60, int(self.countdown_seconds)))
         self.burst.clamp()
         self.single.clamp()
         self.stop_condition.clamp()
         self.anti_detection.clamp()
         self.window_lock.clamp()
+        self.pixel_trigger.clamp()
         for t in self.targets:
             t.clamp()
         return self
@@ -177,6 +218,7 @@ class AppConfig:
         stop_data = data.get("stop_condition", {}) if isinstance(data.get("stop_condition"), dict) else {}
         anti_data = data.get("anti_detection", {}) if isinstance(data.get("anti_detection"), dict) else {}
         lock_data = data.get("window_lock", {}) if isinstance(data.get("window_lock"), dict) else {}
+        pixel_data = data.get("pixel_trigger", {}) if isinstance(data.get("pixel_trigger"), dict) else {}
         targets_data = data.get("targets", []) if isinstance(data.get("targets"), list) else []
 
         cfg = cls(
@@ -185,6 +227,7 @@ class AppConfig:
             burst_hotkey=str(data.get("burst_hotkey", "") or ""),
             always_on_top=bool(data.get("always_on_top", True)),
             show_target_overlay=bool(data.get("show_target_overlay", True)),
+            countdown_seconds=int(data.get("countdown_seconds", 0) or 0),
             burst=BurstConfig(**{k: v for k, v in burst_data.items() if k in BurstConfig.__dataclass_fields__}),
             single=SingleTargetConfig(**{k: v for k, v in single_data.items() if k in SingleTargetConfig.__dataclass_fields__}),
             targets=[
@@ -195,6 +238,7 @@ class AppConfig:
             stop_condition=StopCondition(**{k: v for k, v in stop_data.items() if k in StopCondition.__dataclass_fields__}),
             anti_detection=AntiDetectionConfig(**{k: v for k, v in anti_data.items() if k in AntiDetectionConfig.__dataclass_fields__}),
             window_lock=WindowLockConfig(**{k: v for k, v in lock_data.items() if k in WindowLockConfig.__dataclass_fields__}),
+            pixel_trigger=PixelTriggerConfig(**{k: v for k, v in pixel_data.items() if k in PixelTriggerConfig.__dataclass_fields__}),
         )
         return cfg.normalize()
 

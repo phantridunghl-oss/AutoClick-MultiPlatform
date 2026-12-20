@@ -20,6 +20,33 @@ enum class VolumeTriggerMode {
     BURST_CLICK
 }
 
+enum class PixelTriggerMode {
+    MATCH_COLOR,
+    COLOR_CHANGED
+}
+
+data class PixelTriggerConfig(
+    var enabled: Boolean = false,
+    var x: Int = 540,
+    var y: Int = 1000,
+    var targetR: Int = 6,
+    var targetG: Int = 182,
+    var targetB: Int = 212,
+    var tolerance: Int = 15,
+    var mode: PixelTriggerMode = PixelTriggerMode.MATCH_COLOR,
+    var triggerBurst: Boolean = false
+) {
+    fun normalized(): PixelTriggerConfig {
+        x = x.coerceAtLeast(0)
+        y = y.coerceAtLeast(0)
+        targetR = targetR.coerceIn(0, 255)
+        targetG = targetG.coerceIn(0, 255)
+        targetB = targetB.coerceIn(0, 255)
+        tolerance = tolerance.coerceIn(0, 100)
+        return this
+    }
+}
+
 data class TargetPoint(
     var id: Int = 1,
     var x: Float = 500f,
@@ -98,12 +125,16 @@ data class AppConfig(
     var stopCondition: StopCondition = StopCondition(),
     var antiDetection: AntiDetectionConfig = AntiDetectionConfig(),
     var volumeTriggerMode: VolumeTriggerMode? = VolumeTriggerMode.OFF,
-    var appWhitelist: AppWhitelistConfig? = AppWhitelistConfig()
+    var appWhitelist: AppWhitelistConfig? = AppWhitelistConfig(),
+    var countdownSeconds: Int = 0,
+    var batteryGuardEnabled: Boolean = true,
+    var pixelTrigger: PixelTriggerConfig? = PixelTriggerConfig()
 ) {
     fun normalized(): AppConfig {
         burst.normalized()
         stopCondition.normalized()
         antiDetection.normalized()
+        countdownSeconds = countdownSeconds.coerceIn(0, 60)
         if (volumeTriggerMode == null) {
             volumeTriggerMode = VolumeTriggerMode.OFF
         }
@@ -111,6 +142,11 @@ data class AppConfig(
             appWhitelist = AppWhitelistConfig()
         } else {
             appWhitelist?.normalized()
+        }
+        if (pixelTrigger == null) {
+            pixelTrigger = PixelTriggerConfig()
+        } else {
+            pixelTrigger?.normalized()
         }
         targets.forEachIndexed { index, target ->
             target.id = index + 1

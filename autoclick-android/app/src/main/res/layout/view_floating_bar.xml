@@ -4,22 +4,23 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_floating_bar"
+    android:elevation="0dp"
     android:gravity="center_horizontal"
     android:orientation="vertical"
-    android:paddingHorizontal="6dp"
-    android:paddingVertical="8dp">
+    android:paddingHorizontal="5dp"
+    android:paddingVertical="7dp">
 
     <!-- Drag Handle & Collapse -->
     <TextView
         android:id="@+id/btnCollapse"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
         android:background="@drawable/bg_floating_btn"
         android:gravity="center"
         android:includeFontPadding="false"
         android:text="☰"
         android:textColor="@color/accent_cyan"
-        android:textSize="14sp"
+        android:textSize="13sp"
         android:textStyle="bold" />
 
     <LinearLayout
@@ -32,107 +33,131 @@
         <!-- Play / Stop (Cyan when running, Coral Red when stopped) -->
         <TextView
             android:id="@+id/btnPlayPause"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginTop="6dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/bg_floating_play_stopped"
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="▶"
             android:textColor="#FFFFFF"
-            android:textSize="14sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <!-- Burst Trigger -->
         <TextView
             android:id="@+id/btnBurstTrigger"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginTop="6dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/bg_burst_btn"
             android:gravity="center"
             android:includeFontPadding="false"
             android:singleLine="true"
             android:text="⚡50"
             android:textColor="@color/bg_dark"
-            android:textSize="9sp"
+            android:textSize="8sp"
             android:textStyle="bold" />
+
+        <!-- Live Macro Recorder -->
+        <TextView
+            android:id="@+id/btnRecordMacro"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/bg_floating_btn"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="🔴"
+            android:textSize="12sp" />
+
+        <!-- Pixel Color Trigger -->
+        <TextView
+            android:id="@+id/btnPixelTrigger"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/bg_floating_btn"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="🎨"
+            android:textSize="12sp" />
 
         <TextView
             android:id="@+id/btnAddTarget"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginTop="6dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/bg_floating_btn"
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="+"
             android:textColor="@color/text_primary"
-            android:textSize="18sp"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnRemoveTarget"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginTop="6dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/bg_floating_btn"
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="−"
             android:textColor="@color/text_primary"
-            android:textSize="18sp"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnLockTargets"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginTop="6dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/bg_floating_btn"
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="🔓"
             android:textColor="@color/text_primary"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
 
         <TextView
             android:id="@+id/btnQuickSettings"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginTop="6dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/bg_floating_btn"
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="⚙"
             android:textColor="@color/accent_cyan"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnMinimize"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginTop="6dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/bg_floating_btn"
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="↙"
             android:textColor="@color/accent_cyan"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnCloseOverlay"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginTop="6dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/bg_floating_btn"
             android:gravity="center"
             android:includeFontPadding="false"
             android:text="✕"
             android:textColor="@color/accent_red"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
 

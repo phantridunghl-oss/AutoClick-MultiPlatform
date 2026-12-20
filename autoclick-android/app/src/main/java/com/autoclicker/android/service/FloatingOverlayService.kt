@@ -1,6 +1,7 @@
 package com.autoclicker.android.service
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.AlertDialog
 import android.app.Notification
 import android.app.NotificationChannel
@@ -12,10 +13,12 @@ import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -36,16 +39,29 @@ import androidx.core.app.NotificationCompat
 import com.autoclicker.android.R
 import com.autoclicker.android.data.PresetRepository
 import com.autoclicker.android.model.ActionType
+import com.autoclicker.android.model.PixelTriggerMode
 import com.autoclicker.android.model.StopConditionType
 import com.autoclicker.android.model.TargetPoint
 import com.autoclicker.android.model.VolumeTriggerMode
+import com.autoclicker.android.ui.MediaProjectionPermissionActivity
 import com.autoclicker.android.util.AppUpdater
+import com.autoclicker.android.util.BatteryGuard
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.hypot
 
 class FloatingOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var floatingBarView: View? = null
     private var floatingBarParams: WindowManager.LayoutParams? = null
@@ -53,19 +69,28 @@ class FloatingOverlayService : Service() {
     private var miniBubbleParams: WindowManager.LayoutParams? = null
     private var quickSettingsView: View? = null
     private var quickSettingsParams: WindowManager.LayoutParams? = null
+    private var countdownView: View? = null
+    private var macroRecorderView: View? = null
     private var swipeArrowView: SwipeArrowOverlayView? = null
     private val targetViews = mutableListOf<Pair<TargetPoint, View>>()
     private val swipeEndViews = mutableListOf<Pair<TargetPoint, View>>()
+
+    private var batteryGuard: BatteryGuard? = null
+    private var pixelScanner: PixelColorScanner? = null
+    private var pixelWatchJob: Job? = null
 
     private var isCollapsed = false
     private var isMinimizedToBubble = false
     private var isTargetsLocked = false
     private var isAutoRunning = false
     private var isHiddenByWhitelist = false
+    private var isPixelScanning = false
 
     private var tvPlayPause: TextView? = null
     private var tvBurstTrigger: TextView? = null
     private var tvLockTargets: TextView? = null
+    private var tvPixelTrigger: TextView? = null
+    private var tvRecordMacro: TextView? = null
     private var controlsContainer: LinearLayout? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -74,11 +99,25 @@ class FloatingOverlayService : Service() {
         super.onCreate()
         isServiceRunning = true
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        startForegroundNotification()
+        startForegroundNotification(includeMediaProjection = false)
         setupSwipeArrowOverlay()
         setupFloatingBar()
         setupMiniBubble()
         syncTargetsFromConfig()
+
+        batteryGuard = BatteryGuard(this) { reason ->
+            if (!PresetRepository.activeConfig.batteryGuardEnabled) return@BatteryGuard
+            mainHandler.post {
+                val wasActive = isAutoRunning || isPixelScanning
+                stopPixelColorTrigger()
+                AutoClickAccessibilityService.instance?.stopExecution { running ->
+                    updatePlayStateUi(running)
+                }
+                if (wasActive) {
+                    Toast.makeText(this, "🔋 $reason", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.also { it.start() }
 
         AutoClickAccessibilityService.onVolumeDownTrigger = { mode ->
             when (mode) {
@@ -97,6 +136,16 @@ class FloatingOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_START_PIXEL_TRIGGER) {
+            val resultCode = intent.getIntExtra(EXTRA_MP_RESULT_CODE, Activity.RESULT_CANCELED)
+            @Suppress("DEPRECATION")
+            val mpData: Intent? = intent.getParcelableExtra(EXTRA_MP_DATA)
+            if (resultCode == Activity.RESULT_OK && mpData != null) {
+                startPixelColorTrigger(resultCode, mpData)
+            }
+            return START_STICKY
+        }
+
         updateBurstBadge()
         rebuildTargetOverlays()
         AutoClickAccessibilityService.currentForegroundPackage?.let {
@@ -106,6 +155,12 @@ class FloatingOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        batteryGuard?.stop()
+        batteryGuard = null
+        stopPixelColorTrigger()
+        closeMacroRecorderOverlay()
+        hideCountdownOverlay()
+        serviceScope.cancel()
         AutoClickAccessibilityService.onVolumeDownTrigger = null
         AutoClickAccessibilityService.onForegroundAppChanged = null
         AutoClickAccessibilityService.instance?.stopExecution()
@@ -114,7 +169,7 @@ class FloatingOverlayService : Service() {
         super.onDestroy()
     }
 
-    private fun startForegroundNotification() {
+    private fun startForegroundNotification(includeMediaProjection: Boolean) {
         val channelId = "autoclick_overlay_channel"
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -125,24 +180,283 @@ class FloatingOverlayService : Service() {
             )
             nm.createNotificationChannel(channel)
         }
+        val contentText = if (includeMediaProjection) {
+            "Đang bật mắt quét màu điểm ảnh & thanh điều khiển nổi"
+        } else {
+            "Thanh điều khiển nổi đang hiển thị trên màn hình"
+        }
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("AutoClicker Pro v${AppUpdater.CURRENT_VERSION} đang chạy")
-            .setContentText("Thanh điều khiển nổi đang hiển thị trên màn hình")
+            .setContentText(contentText)
             .setSmallIcon(R.drawable.ic_app_logo)
             .setOngoing(true)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val fgsType = if (includeMediaProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            }
+            startForeground(NOTIFICATION_ID, notification, fgsType)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && includeMediaProjection) {
             startForeground(
                 NOTIFICATION_ID,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
     }
 
+    // --------------------------------------------------------- Pixel Color Trigger (MediaProjection)
+    private fun togglePixelTriggerButton() {
+        if (isPixelScanning) {
+            stopPixelColorTrigger()
+            Toast.makeText(this, "Đã tắt mắt quét màu điểm ảnh.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (AutoClickAccessibilityService.instance == null) {
+            Toast.makeText(this, "Vui lòng bật Dịch vụ Hỗ trợ (Accessibility) trước!", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (targetViews.isEmpty()) addNewTargetOverlay()
+        val permIntent = Intent(this, MediaProjectionPermissionActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(permIntent)
+    }
+
+    private fun startPixelColorTrigger(resultCode: Int, data: Intent) {
+        stopPixelColorTrigger()
+        startForegroundNotification(includeMediaProjection = true)
+
+        val mpMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = runCatching { mpMgr.getMediaProjection(resultCode, data) }.getOrNull()
+        if (projection == null) {
+            Toast.makeText(this, "Không thể khởi tạo MediaProjection.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val target = PresetRepository.activeConfig.targets.firstOrNull() ?: return
+        val pxCfg = PresetRepository.activeConfig.pixelTrigger
+        val tol = pxCfg?.tolerance ?: 15
+        val mode = pxCfg?.mode ?: PixelTriggerMode.COLOR_CHANGED
+
+        val scanner = PixelColorScanner(this, projection)
+        scanner.start()
+        pixelScanner = scanner
+        isPixelScanning = true
+        updatePixelButtonUi()
+        Toast.makeText(
+            this,
+            "🎨 Đang quét màu tại Tâm #1 (${target.x.toInt()}, ${target.y.toInt()}) — tự chạm khi đổi màu!",
+            Toast.LENGTH_SHORT
+        ).show()
+
+        pixelWatchJob = serviceScope.launch {
+            delay(250L)
+            var baseline = scanner.samplePixelRgb(target.x.toInt(), target.y.toInt())
+            while (isActive && isPixelScanning) {
+                val cur = scanner.samplePixelRgb(target.x.toInt(), target.y.toInt())
+                if (cur != null) {
+                    if (baseline == null) {
+                        baseline = cur
+                    } else {
+                        val triggered = when (mode) {
+                            PixelTriggerMode.COLOR_CHANGED -> !PixelColorScanner.rgbMatches(baseline, cur, tol)
+                            PixelTriggerMode.MATCH_COLOR -> {
+                                val targetRgb = Triple(
+                                    pxCfg?.targetR ?: baseline.first,
+                                    pxCfg?.targetG ?: baseline.second,
+                                    pxCfg?.targetB ?: baseline.third
+                                )
+                                PixelColorScanner.rgbMatches(cur, targetRgb, tol)
+                            }
+                        }
+                        if (triggered) {
+                            val acc = AutoClickAccessibilityService.instance
+                            if (acc != null && !acc.isRunning) {
+                                if (pxCfg?.triggerBurst == true) {
+                                    acc.triggerBurst(PresetRepository.activeConfig, target, skipCountdown = true) { running ->
+                                        updatePlayStateUi(running)
+                                    }
+                                } else {
+                                    acc.dispatchSingleTapAsync(target.x, target.y)
+                                }
+                            }
+                            baseline = cur
+                            delay(180L)
+                            continue
+                        }
+                    }
+                }
+                delay(50L)
+            }
+        }
+    }
+
+    private fun stopPixelColorTrigger() {
+        isPixelScanning = false
+        pixelWatchJob?.cancel()
+        pixelWatchJob = null
+        pixelScanner?.stop()
+        pixelScanner = null
+        updatePixelButtonUi()
+    }
+
+    private fun updatePixelButtonUi() {
+        tvPixelTrigger?.setBackgroundResource(
+            if (isPixelScanning) R.drawable.bg_floating_play_active else R.drawable.bg_floating_btn
+        )
+    }
+
+    // --------------------------------------------------------- Live Macro Recorder Overlay
+    @SuppressLint("InflateParams", "ClickableViewAccessibility")
+    private fun startMacroRecorderOverlay() {
+        if (macroRecorderView != null) {
+            closeMacroRecorderOverlay()
+            return
+        }
+        closeQuickSettingsPopup()
+        AutoClickAccessibilityService.instance?.stopExecution { running -> updatePlayStateUi(running) }
+
+        val view = LayoutInflater.from(this).inflate(R.layout.view_macro_recorder_overlay, null)
+        macroRecorderView = view
+
+        val tvStatus = view.findViewById<TextView>(R.id.tvMacroStatus)
+        val btnDone = view.findViewById<TextView>(R.id.btnMacroDone)
+        val btnCancel = view.findViewById<TextView>(R.id.btnMacroCancel)
+
+        val recordedPoints = mutableListOf<TargetPoint>()
+        var downX = 0f
+        var downY = 0f
+        var downTs = 0L
+        var lastStepTs = 0L
+
+        view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    downTs = SystemClock.elapsedRealtime()
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val upX = event.rawX
+                    val upY = event.rawY
+                    val now = SystemClock.elapsedRealtime()
+                    val dist = hypot((upX - downX).toDouble(), (upY - downY).toDouble())
+                    val durMs = (now - downTs).coerceAtLeast(50L)
+
+                    if (recordedPoints.isNotEmpty() && lastStepTs > 0L) {
+                        recordedPoints.last().delayMs = (downTs - lastStepTs).coerceAtLeast(30L)
+                    }
+                    val nextId = recordedPoints.size + 1
+                    val pt = if (dist >= 28.0) {
+                        TargetPoint(
+                            id = nextId,
+                            x = downX,
+                            y = downY,
+                            action = ActionType.SWIPE,
+                            delayMs = 120L,
+                            repeats = 1,
+                            swipeDx = upX - downX,
+                            swipeDy = upY - downY,
+                            swipeDurationMs = durMs
+                        )
+                    } else {
+                        TargetPoint(
+                            id = nextId,
+                            x = upX,
+                            y = upY,
+                            action = ActionType.SINGLE_CLICK,
+                            delayMs = 120L,
+                            repeats = 1
+                        )
+                    }
+                    recordedPoints.add(pt.normalized())
+                    lastStepTs = now
+                    tvStatus.text = "🔴 Đang ghi chạm/vuốt (${recordedPoints.size} bước)"
+                    true
+                }
+                else -> true
+            }
+        }
+
+        btnDone.setOnClickListener {
+            closeMacroRecorderOverlay()
+            if (recordedPoints.isNotEmpty()) {
+                val cfg = PresetRepository.activeConfig
+                cfg.targets.clear()
+                cfg.targets.addAll(recordedPoints)
+                PresetRepository.updateConfig(cfg, this)
+                rebuildTargetOverlays()
+                Toast.makeText(
+                    this,
+                    "✅ Đã ghi ${recordedPoints.size} bước vào kịch bản — bấm ▶ để phát lại!",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                Toast.makeText(this, "Chưa ghi được thao tác nào.", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnCancel.setOnClickListener {
+            closeMacroRecorderOverlay()
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        windowManager.addView(view, params)
+        tvRecordMacro?.setBackgroundResource(R.drawable.bg_floating_play_stopped)
+    }
+
+    private fun closeMacroRecorderOverlay() {
+        macroRecorderView?.let { runCatching { windowManager.removeView(it) } }
+        macroRecorderView = null
+        tvRecordMacro?.setBackgroundResource(R.drawable.bg_floating_btn)
+    }
+
+    // --------------------------------------------------------- Countdown Overlay (0 - 60s)
+    @SuppressLint("InflateParams")
+    private fun updateCountdownOverlay(secondsLeft: Int) {
+        if (secondsLeft <= 0) {
+            hideCountdownOverlay()
+            return
+        }
+        val view = countdownView ?: LayoutInflater.from(this).inflate(R.layout.view_countdown_overlay, null).also {
+            countdownView = it
+            val sizePx = (132 * resources.displayMetrics.density).toInt()
+            val params = WindowManager.LayoutParams(
+                sizePx,
+                sizePx,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.CENTER
+            }
+            runCatching { windowManager.addView(it, params) }
+        }
+        view.findViewById<TextView>(R.id.tvCountdownNumber)?.text = secondsLeft.toString()
+    }
+
+    private fun hideCountdownOverlay() {
+        countdownView?.let { runCatching { windowManager.removeView(it) } }
+        countdownView = null
+    }
+
+    // --------------------------------------------------------- Whitelist & Drag Helper
     private fun handleForegroundAppChanged(pkg: String) {
         val wl = PresetRepository.activeConfig.appWhitelist
         if (wl == null || !wl.enabled || wl.allowedPackages.isEmpty()) {
@@ -256,7 +570,7 @@ class FloatingOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 24
-            y = 220
+            y = 200
         }
         floatingBarParams = params
 
@@ -265,6 +579,8 @@ class FloatingOverlayService : Service() {
         controlsContainer = view.findViewById(R.id.controlsContainer)
         tvPlayPause = view.findViewById(R.id.btnPlayPause)
         tvBurstTrigger = view.findViewById(R.id.btnBurstTrigger)
+        tvRecordMacro = view.findViewById(R.id.btnRecordMacro)
+        tvPixelTrigger = view.findViewById(R.id.btnPixelTrigger)
         val btnAdd = view.findViewById<TextView>(R.id.btnAddTarget)
         val btnRemove = view.findViewById<TextView>(R.id.btnRemoveTarget)
         tvLockTargets = view.findViewById(R.id.btnLockTargets)
@@ -272,7 +588,6 @@ class FloatingOverlayService : Service() {
         val btnMinimize = view.findViewById<TextView>(R.id.btnMinimize)
         val btnClose = view.findViewById<TextView>(R.id.btnCloseOverlay)
 
-        // Gắn kéo thả mượt lên cả khung nền LinearLayout gốc lẫn nút tay nắm trên cùng (☰)
         attachOverlayDragListener(floatingRoot, view, params, onTap = null)
         controlsContainer?.let { attachOverlayDragListener(it, view, params, onTap = null) }
         attachOverlayDragListener(btnCollapse, view, params) {
@@ -286,6 +601,8 @@ class FloatingOverlayService : Service() {
             toggleQuickSettingsPopup()
             true
         }
+        tvRecordMacro?.setOnClickListener { startMacroRecorderOverlay() }
+        tvPixelTrigger?.setOnClickListener { togglePixelTriggerButton() }
         btnAdd.setOnClickListener { addNewTargetOverlay() }
         btnRemove.setOnClickListener { removeLastTargetOverlay() }
         tvLockTargets?.setOnClickListener { toggleLockTargets() }
@@ -296,6 +613,7 @@ class FloatingOverlayService : Service() {
         updatePlayStateUi(false)
         updateBurstBadge()
         updateLockButtonUi()
+        updatePixelButtonUi()
         windowManager.addView(view, params)
     }
 
@@ -611,7 +929,7 @@ class FloatingOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 24
-            y = 220
+            y = 200
         }
         miniBubbleParams = params
 
@@ -736,10 +1054,15 @@ class FloatingOverlayService : Service() {
         }
         if (acc.isRunning) {
             acc.stopExecution { running -> updatePlayStateUi(running) }
+            hideCountdownOverlay()
         } else {
             closeQuickSettingsPopup()
             if (targetViews.isEmpty()) addNewTargetOverlay()
-            acc.startLoop(PresetRepository.activeConfig) { running -> updatePlayStateUi(running) }
+            acc.startLoop(
+                config = PresetRepository.activeConfig,
+                onCountdownTick = { sec -> updateCountdownOverlay(sec) },
+                onStateChanged = { running -> updatePlayStateUi(running) }
+            )
         }
     }
 
@@ -751,14 +1074,18 @@ class FloatingOverlayService : Service() {
         }
         if (acc.isRunning) {
             acc.stopExecution { running -> updatePlayStateUi(running) }
+            hideCountdownOverlay()
             return
         }
         closeQuickSettingsPopup()
         if (targetViews.isEmpty()) addNewTargetOverlay()
         val firstTarget = PresetRepository.activeConfig.targets.firstOrNull() ?: return
-        acc.triggerBurst(PresetRepository.activeConfig, firstTarget) { running ->
-            updatePlayStateUi(running)
-        }
+        acc.triggerBurst(
+            config = PresetRepository.activeConfig,
+            targetPoint = firstTarget,
+            onCountdownTick = { sec -> updateCountdownOverlay(sec) },
+            onStateChanged = { running -> updatePlayStateUi(running) }
+        )
     }
 
     private fun updatePlayStateUi(running: Boolean) {
@@ -856,7 +1183,6 @@ class FloatingOverlayService : Service() {
         runCatching { windowManager.removeView(view) }
         removeSwipeEndViewFor(point)
         PresetRepository.activeConfig.targets.remove(point)
-        // Đánh lại số thứ tự 1, 2, 3... cho các tâm ngắm còn lại
         targetViews.forEachIndexed { i, (pt, markerView) ->
             pt.id = i + 1
             markerView.findViewById<TextView>(R.id.tvTargetIndex)?.text = pt.id.toString()
@@ -882,10 +1208,10 @@ class FloatingOverlayService : Service() {
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
     private fun attachTargetMarkerView(point: TargetPoint) {
         val markerView = LayoutInflater.from(this).inflate(R.layout.view_target_marker, null)
+        markerView.elevation = 0f
         val tvIndex = markerView.findViewById<TextView>(R.id.tvTargetIndex)
         tvIndex.text = if (point.action == ActionType.SWIPE) "${point.id}A" else point.id.toString()
 
-        // Ép cứng kích thước 48dp x 48dp trên WindowManager để tâm ngắm luôn tròn tuyệt đối
         val targetSizePx = (TARGET_SIZE_DP * resources.displayMetrics.density).toInt()
         val halfSizePx = targetSizePx / 2
         val params = WindowManager.LayoutParams(
@@ -962,6 +1288,7 @@ class FloatingOverlayService : Service() {
             text = "${point.id}B"
             gravity = Gravity.CENTER
             textSize = 11f
+            elevation = 0f
             setTextColor(Color.parseColor("#090D16"))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             background = GradientDrawable().apply {
@@ -1086,6 +1413,8 @@ class FloatingOverlayService : Service() {
 
     private fun removeAllOverlays() {
         closeQuickSettingsPopup()
+        closeMacroRecorderOverlay()
+        hideCountdownOverlay()
         floatingBarView?.let { runCatching { windowManager.removeView(it) } }
         floatingBarView = null
         miniBubbleView?.let { runCatching { windowManager.removeView(it) } }
@@ -1096,6 +1425,10 @@ class FloatingOverlayService : Service() {
     }
 
     companion object {
+        const val ACTION_START_PIXEL_TRIGGER = "com.autoclicker.android.ACTION_START_PIXEL_TRIGGER"
+        const val EXTRA_MP_RESULT_CODE = "extra_mp_result_code"
+        const val EXTRA_MP_DATA = "extra_mp_data"
+
         private const val NOTIFICATION_ID = 1042
         private const val TARGET_SIZE_DP = 48
         private const val SWIPE_END_SIZE_DP = 36

@@ -102,6 +102,10 @@ class MainActivity : AppCompatActivity() {
         binding.btnBurst50.setOnClickListener { binding.etBurstCount.setText("50") }
         binding.btnBurst100.setOnClickListener { binding.etBurstCount.setText("100") }
 
+        binding.swBatteryGuard.setOnCheckedChangeListener { _, _ ->
+            syncUiToConfig()
+        }
+
         binding.rgVolumeTrigger.setOnCheckedChangeListener { _, _ ->
             syncUiToConfig()
         }
@@ -297,6 +301,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncUiToConfig() {
         val cfg = PresetRepository.activeConfig
+        cfg.countdownSeconds = (binding.etCountdownSeconds.text.toString().toIntOrNull() ?: 0).coerceIn(0, 60)
+        cfg.batteryGuardEnabled = binding.swBatteryGuard.isChecked
+
         cfg.burst.count = binding.etBurstCount.text.toString().toIntOrNull() ?: 100
         cfg.burst.delayMs = binding.etBurstDelay.text.toString().toLongOrNull() ?: 10L
 
@@ -336,6 +343,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindConfigToUi() {
         val cfg = PresetRepository.activeConfig
+        binding.etCountdownSeconds.setText(cfg.countdownSeconds.toString())
+        binding.swBatteryGuard.isChecked = cfg.batteryGuardEnabled
+
         binding.etBurstCount.setText(cfg.burst.count.toString())
         binding.etBurstDelay.setText(cfg.burst.delayMs.toString())
 

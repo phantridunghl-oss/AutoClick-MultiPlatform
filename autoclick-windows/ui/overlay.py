@@ -3,7 +3,7 @@ from __future__ import annotations
 import ctypes
 import sys
 import tkinter as tk
-from typing import List
+from typing import List, Optional
 
 from core.models import TargetPoint
 
@@ -94,7 +94,7 @@ class TargetOverlayManager:
                     MARKER_SIZE - 2,
                     fill="",
                     outline=outer_color,
-                    width=2.0,
+                    width=2.2,
                 )
                 # Inner dark core ring
                 canvas.create_oval(
@@ -126,3 +126,86 @@ class TargetOverlayManager:
                 win.attributes("-alpha", alpha)
             except Exception:
                 pass
+
+
+class CountdownOverlay:
+    """Click-through large centered countdown overlay (0-60s) before auto-clicking begins."""
+
+    SIZE = 156
+
+    def __init__(self, root: tk.Misc) -> None:
+        self._root = root
+        self._win: Optional[tk.Toplevel] = None
+        self._canvas: Optional[tk.Canvas] = None
+        self._text_id: Optional[int] = None
+
+    def show_number(self, seconds_left: int) -> None:
+        if seconds_left <= 0:
+            self.hide()
+            return
+        if self._win is None or not self._win.winfo_exists():
+            win = tk.Toplevel(self._root)
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            win.attributes("-alpha", 0.92)
+            win.configure(bg=CHROMA_KEY)
+            if IS_WINDOWS:
+                win.attributes("-transparentcolor", CHROMA_KEY)
+
+            sw = win.winfo_screenwidth()
+            sh = win.winfo_screenheight()
+            x = max(0, (sw - self.SIZE) // 2)
+            y = max(0, (sh - self.SIZE) // 2)
+            win.geometry(f"{self.SIZE}x{self.SIZE}+{x}+{y}")
+
+            canvas = tk.Canvas(
+                win,
+                width=self.SIZE,
+                height=self.SIZE,
+                bg=CHROMA_KEY,
+                highlightthickness=0,
+                bd=0,
+            )
+            canvas.pack(fill="both", expand=True)
+            canvas.create_oval(
+                6,
+                6,
+                self.SIZE - 6,
+                self.SIZE - 6,
+                fill="#090D16",
+                outline="#06B6D4",
+                width=4,
+            )
+            canvas.create_oval(
+                14,
+                14,
+                self.SIZE - 14,
+                self.SIZE - 14,
+                fill="#0F172A",
+                outline="#1E293B",
+                width=2,
+            )
+            text_id = canvas.create_text(
+                self.SIZE // 2,
+                self.SIZE // 2,
+                text=str(seconds_left),
+                fill="#F59E0B",
+                font=("Segoe UI", 52, "bold"),
+            )
+            _apply_click_through(win)
+            self._win = win
+            self._canvas = canvas
+            self._text_id = text_id
+        else:
+            if self._canvas is not None and self._text_id is not None:
+                self._canvas.itemconfigure(self._text_id, text=str(seconds_left))
+
+    def hide(self) -> None:
+        if self._win is not None:
+            try:
+                self._win.destroy()
+            except Exception:
+                pass
+            self._win = None
+            self._canvas = None
+            self._text_id = None
