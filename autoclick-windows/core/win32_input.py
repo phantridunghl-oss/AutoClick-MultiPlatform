@@ -139,7 +139,7 @@ if IS_WINDOWS:
 
 
 def precise_sleep(seconds: float, stop_checker=None) -> None:
-    """High-precision hybrid sleep that stays responsive to stop signals."""
+    """High-precision hybrid sleep using perf_counter that stays responsive to stop signals."""
     if seconds <= 0:
         return
     deadline = time.perf_counter() + seconds
@@ -154,14 +154,13 @@ def precise_sleep(seconds: float, stop_checker=None) -> None:
         elif remaining > 0.002:
             time.sleep(0.001)
         else:
-            # Short busy-wait spin for sub-millisecond accuracy
             while time.perf_counter() < deadline:
                 if stop_checker and stop_checker():
                     return
 
 
 class Win32InputBackend:
-    """Ultra-low-latency Win32 SendInput mouse, keyboard & window inspection backend."""
+    """Ultra-low-latency Win32 SendInput mouse, keyboard & batched burst backend."""
 
     _BUTTON_FLAGS = {
         MouseButton.LEFT.value: (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
@@ -273,6 +272,34 @@ class Win32InputBackend:
         inputs.append(self._make_mouse_input(up_flag))
         arr = (INPUT * len(inputs))(*inputs)
         _SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
+
+    def click_batch(
+        self,
+        count: int,
+        button: str = MouseButton.LEFT.value,
+        pos: Optional[Tuple[int, int]] = None,
+    ) -> int:
+        """Send multiple clicks in a single Win32 SendInput batch to eliminate mouse/FPS stutter."""
+        n = max(1, int(count))
+        if not IS_WINDOWS:
+            return n
+        down_flag, up_flag = self._BUTTON_FLAGS.get(button, (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP))
+        inputs: List[INPUT] = []
+        if pos is not None:
+            nx, ny = self._to_absolute_coords(pos[0], pos[1])
+            inputs.append(
+                self._make_mouse_input(
+                    MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                    nx,
+                    ny,
+                )
+            )
+        for _ in range(n):
+            inputs.append(self._make_mouse_input(down_flag))
+            inputs.append(self._make_mouse_input(up_flag))
+        arr = (INPUT * len(inputs))(*inputs)
+        _SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
+        return n
 
     def double_click(self, button: str = MouseButton.LEFT.value, pos: Optional[Tuple[int, int]] = None) -> None:
         self.click(button=button, pos=pos)

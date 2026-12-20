@@ -16,9 +16,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingHorizontal="16dp"
-            android:paddingTop="16dp"
-            android:paddingBottom="20dp">
+            android:paddingHorizontal="14dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="18dp">
 
             <!-- Minimalist Header -->
             <LinearLayout
@@ -31,35 +31,37 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:singleLine="true"
                     android:text="⚡ AutoClicker Pro"
                     android:textColor="@color/text_primary"
-                    android:textSize="20sp"
+                    android:textSize="19sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tvAppVersion"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="6dp"
                     android:background="@drawable/bg_chip_selected"
-                    android:paddingHorizontal="10dp"
-                    android:paddingVertical="4dp"
+                    android:paddingHorizontal="9dp"
+                    android:paddingVertical="3dp"
                     android:singleLine="true"
-                    android:text="v1.3.0"
+                    android:text="v1.4.0"
                     android:textColor="#FFFFFF"
-                    android:textSize="12sp"
+                    android:textSize="11sp"
                     android:textStyle="bold" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCheckUpdate"
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="8dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="12dp"
+                    android:paddingHorizontal="10dp"
                     android:text="🔄 Cập nhật"
                     android:textColor="@color/text_primary"
                     android:textSize="11sp"
@@ -72,16 +74,16 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Cyber-Minimalist • Burst Click • Multi-Target Swipe (Không cần Root)"
+                android:text="Zero-Lag • Quét màu • Ghi thao tác • Bảo vệ pin (Không cần Root)"
                 android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:textSize="11.5sp" />
 
             <!-- In-App Update Notification Banner -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/cardUpdateBanner"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:visibility="gone"
                 app:cardBackgroundColor="#0C2D3E"
                 app:cardCornerRadius="16dp"
@@ -93,7 +95,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="13dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -114,12 +116,12 @@
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnUpdateNow"
                             android:layout_width="wrap_content"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:text="Cập nhật ngay"
                             android:textColor="@color/bg_dark"
-                            android:textSize="12sp"
+                            android:textSize="11.5sp"
                             android:textStyle="bold"
                             app:backgroundTint="@color/accent_amber"
                             app:cornerRadius="10dp" />
@@ -136,11 +138,11 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- 1. Service Status Card (Accessibility & Overlay with Status Indicator Dots) -->
+            <!-- 1. Service Status Card -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="12dp"
                 app:cardBackgroundColor="@color/surface_dark"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
@@ -151,21 +153,20 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="16dp">
+                    android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="TRẠNG THÁI DỊCH VỤ"
                         android:textColor="@color/accent_cyan"
-                        android:textSize="12sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
-                    <!-- Accessibility Status Row -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="10dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
@@ -184,20 +185,20 @@
                             android:layout_weight="1"
                             android:text="Dịch vụ Trợ năng: Chưa bật"
                             android:textColor="@color/text_primary"
-                            android:textSize="13sp"
+                            android:textSize="12.5sp"
                             android:textStyle="bold" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnGrantAccessibility"
                             android:layout_width="wrap_content"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
-                            android:minWidth="86dp"
-                            android:paddingHorizontal="12dp"
+                            android:minWidth="82dp"
+                            android:paddingHorizontal="10dp"
                             android:text="Bật ngay"
                             android:textColor="#FFFFFF"
-                            android:textSize="12sp"
+                            android:textSize="11.5sp"
                             android:textStyle="bold"
                             app:backgroundTint="@color/accent_cyan"
                             app:cornerRadius="10dp" />
@@ -209,7 +210,6 @@
                         android:layout_marginVertical="10dp"
                         android:background="@color/card_stroke" />
 
-                    <!-- Overlay Permission Status Row -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -231,20 +231,20 @@
                             android:layout_weight="1"
                             android:text="Quyền hiển thị nổi: Chưa cấp"
                             android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
+                            android:textSize="12.5sp" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnGrantOverlay"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="wrap_content"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
-                            android:minWidth="86dp"
-                            android:paddingHorizontal="12dp"
+                            android:minWidth="82dp"
+                            android:paddingHorizontal="10dp"
                             android:text="Cấp quyền"
                             android:textColor="@color/text_primary"
-                            android:textSize="12sp"
+                            android:textSize="11.5sp"
                             android:textStyle="bold"
                             app:backgroundTint="@color/surface_elevated"
                             app:cornerRadius="10dp" />
@@ -252,11 +252,11 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- 2. Burst Click Card -->
+            <!-- 2. Countdown & Battery Guard Card (v1.4.0) -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 app:cardBackgroundColor="@color/surface_dark"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
@@ -267,14 +267,85 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="16dp">
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="⏳ ĐẾM NGƯỢC &amp; BẢO VỆ PIN (v1.4.0)"
+                        android:textColor="@color/accent_amber"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Đếm ngược trước khi chạy (0–60 giây)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12.5sp" />
+
+                        <EditText
+                            android:id="@+id/etCountdownSeconds"
+                            android:layout_width="76dp"
+                            android:layout_height="38dp"
+                            android:background="@drawable/bg_input_field"
+                            android:gravity="center"
+                            android:hint="0"
+                            android:inputType="number"
+                            android:text="0"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginVertical="10dp"
+                        android:background="@color/card_stroke" />
+
+                    <Switch
+                        android:id="@+id/swBatteryGuard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="Bảo vệ pin (Tự ngắt khi pin &lt; 15% hoặc nóng &gt; 45°C)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12.5sp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- 3. Burst Click Card -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                app:cardBackgroundColor="@color/surface_dark"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="⚡ CHẾ ĐỘ BURST CLICK (1 CHẠM = N CHẠM)"
                         android:textColor="@color/accent_amber"
-                        android:textSize="12sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -283,19 +354,19 @@
                         android:layout_marginTop="4dp"
                         android:text="Bấm nút tia sét trên thanh nổi 1 lần để xả chuỗi chạm liên tiếp siêu tốc."
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="10dp"
                         android:orientation="horizontal">
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnBurst10"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="0dp"
-                            android:layout_height="38dp"
+                            android:layout_height="36dp"
                             android:layout_marginEnd="8dp"
                             android:layout_weight="1"
                             android:insetTop="0dp"
@@ -310,7 +381,7 @@
                             android:id="@+id/btnBurst50"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="0dp"
-                            android:layout_height="38dp"
+                            android:layout_height="36dp"
                             android:layout_marginEnd="8dp"
                             android:layout_weight="1"
                             android:insetTop="0dp"
@@ -325,7 +396,7 @@
                             android:id="@+id/btnBurst100"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="0dp"
-                            android:layout_height="38dp"
+                            android:layout_height="36dp"
                             android:layout_weight="1"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
@@ -339,7 +410,7 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="10dp"
                         android:baselineAligned="false"
                         android:orientation="horizontal">
 
@@ -360,7 +431,7 @@
                             <EditText
                                 android:id="@+id/etBurstCount"
                                 android:layout_width="match_parent"
-                                android:layout_height="42dp"
+                                android:layout_height="40dp"
                                 android:layout_marginTop="4dp"
                                 android:background="@drawable/bg_input_field"
                                 android:hint="VD: 50"
@@ -388,7 +459,7 @@
                             <EditText
                                 android:id="@+id/etBurstDelay"
                                 android:layout_width="match_parent"
-                                android:layout_height="42dp"
+                                android:layout_height="40dp"
                                 android:layout_marginTop="4dp"
                                 android:background="@drawable/bg_input_field"
                                 android:hint="VD: 10"
@@ -403,11 +474,11 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- 3. Stop Conditions & Anti-Detection Card -->
+            <!-- 4. Stop Conditions & Anti-Detection Card -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 app:cardBackgroundColor="@color/surface_dark"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
@@ -418,21 +489,21 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="16dp">
+                    android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="ĐIỀU KIỆN DỪNG &amp; ANTI-DETECTION"
                         android:textColor="@color/accent_cyan"
-                        android:textSize="12sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
                     <RadioGroup
                         android:id="@+id/rgStopMode"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="6dp"
                         android:orientation="horizontal">
 
                         <RadioButton
@@ -480,7 +551,7 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="6dp"
                         android:baselineAligned="false"
                         android:orientation="horizontal">
 
@@ -501,7 +572,7 @@
                             <EditText
                                 android:id="@+id/etStopCycles"
                                 android:layout_width="match_parent"
-                                android:layout_height="40dp"
+                                android:layout_height="38dp"
                                 android:layout_marginTop="4dp"
                                 android:background="@drawable/bg_input_field"
                                 android:gravity="center"
@@ -530,7 +601,7 @@
                             <EditText
                                 android:id="@+id/etStopSeconds"
                                 android:layout_width="match_parent"
-                                android:layout_height="40dp"
+                                android:layout_height="38dp"
                                 android:layout_marginTop="4dp"
                                 android:background="@drawable/bg_input_field"
                                 android:gravity="center"
@@ -558,7 +629,7 @@
                             <EditText
                                 android:id="@+id/etStopClicks"
                                 android:layout_width="match_parent"
-                                android:layout_height="40dp"
+                                android:layout_height="38dp"
                                 android:layout_marginTop="4dp"
                                 android:background="@drawable/bg_input_field"
                                 android:gravity="center"
@@ -574,7 +645,7 @@
                     <View
                         android:layout_width="match_parent"
                         android:layout_height="1dp"
-                        android:layout_marginVertical="12dp"
+                        android:layout_marginVertical="10dp"
                         android:background="@color/card_stroke" />
 
                     <Switch
@@ -583,7 +654,7 @@
                         android:layout_height="wrap_content"
                         android:text="Bật Anti-Detection (Ngẫu nhiên hóa)"
                         android:textColor="@color/text_primary"
-                        android:textSize="13sp"
+                        android:textSize="12.5sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -592,7 +663,7 @@
                         android:layout_marginTop="4dp"
                         android:text="Tự động lệch ngẫu nhiên thời gian và vị trí chạm để tránh bị game phát hiện."
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -618,7 +689,7 @@
                             <EditText
                                 android:id="@+id/etJitterMs"
                                 android:layout_width="match_parent"
-                                android:layout_height="42dp"
+                                android:layout_height="40dp"
                                 android:layout_marginTop="4dp"
                                 android:background="@drawable/bg_input_field"
                                 android:hint="VD: 15"
@@ -646,7 +717,7 @@
                             <EditText
                                 android:id="@+id/etJitterPx"
                                 android:layout_width="match_parent"
-                                android:layout_height="42dp"
+                                android:layout_height="40dp"
                                 android:layout_marginTop="4dp"
                                 android:background="@drawable/bg_input_field"
                                 android:hint="VD: 5"
@@ -661,11 +732,11 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- 4. Hardware Volume Key Trigger Card -->
+            <!-- 5. Hardware Volume Key Trigger Card -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 app:cardBackgroundColor="@color/surface_dark"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
@@ -676,14 +747,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="16dp">
+                    android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="KÍCH HOẠT BẰNG PHÍM CỨNG (VOLUME TRIGGER)"
                         android:textColor="@color/accent_cyan"
-                        android:textSize="12sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -692,13 +763,13 @@
                         android:layout_marginTop="4dp"
                         android:text="Chỉ hoạt động khi Thanh điều khiển nổi đang bật."
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
 
                     <RadioGroup
                         android:id="@+id/rgVolumeTrigger"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="6dp"
                         android:orientation="vertical">
 
                         <RadioButton
@@ -709,7 +780,7 @@
                             android:checked="true"
                             android:text="Tắt (Chỉ dùng nút trên màn hình)"
                             android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
+                            android:textSize="12.5sp" />
 
                         <RadioButton
                             android:id="@+id/rbVolToggle"
@@ -718,7 +789,7 @@
                             android:buttonTint="@color/accent_cyan"
                             android:text="Giảm âm lượng (Volume Down) → Bật/Tắt Auto"
                             android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
+                            android:textSize="12.5sp" />
 
                         <RadioButton
                             android:id="@+id/rbVolBurst"
@@ -727,16 +798,16 @@
                             android:buttonTint="@color/accent_cyan"
                             android:text="Giảm âm lượng (Volume Down) → Bắn 1 chuỗi Burst"
                             android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
+                            android:textSize="12.5sp" />
                     </RadioGroup>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- 5. App Whitelist & Auto-Hide Card -->
+            <!-- 6. App Whitelist & Auto-Hide Card -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 app:cardBackgroundColor="@color/surface_dark"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
@@ -747,14 +818,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="16dp">
+                    android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="KHÓA PHẠM VI AN TOÀN (APP WHITELIST)"
                         android:textColor="@color/accent_cyan"
-                        android:textSize="12sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
                     <Switch
@@ -764,12 +835,12 @@
                         android:layout_marginTop="8dp"
                         android:text="Tự ẩn thanh nổi khi thoát app/game đã chọn"
                         android:textColor="@color/text_primary"
-                        android:textSize="13sp" />
+                        android:textSize="12.5sp" />
 
                     <EditText
                         android:id="@+id/etWhitelistPackages"
                         android:layout_width="match_parent"
-                        android:layout_height="42dp"
+                        android:layout_height="40dp"
                         android:layout_marginTop="8dp"
                         android:background="@drawable/bg_input_field"
                         android:hint="VD: com.roblox.client, com.dts.freefireth"
@@ -783,7 +854,7 @@
                         android:id="@+id/btnPickWhitelistApps"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="match_parent"
-                        android:layout_height="40dp"
+                        android:layout_height="38dp"
                         android:layout_marginTop="10dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
@@ -796,11 +867,11 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- 6. Presets & Multi-Profile Card -->
+            <!-- 7. Presets & Multi-Profile Card -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 app:cardBackgroundColor="@color/surface_dark"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
@@ -811,14 +882,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="16dp">
+                    android:padding="14dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="PROFILE NHANH &amp; KỊCH BẢN (JSON PRESET)"
                         android:textColor="@color/accent_cyan"
-                        android:textSize="12sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
                     <LinearLayout
@@ -832,7 +903,7 @@
                         <TextView
                             android:id="@+id/btnMainProfile1"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_segmented_active"
                             android:gravity="center"
@@ -845,7 +916,7 @@
                         <TextView
                             android:id="@+id/btnMainProfile2"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_weight="1"
                             android:gravity="center"
                             android:singleLine="true"
@@ -857,7 +928,7 @@
                         <TextView
                             android:id="@+id/btnMainProfile3"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="34dp"
                             android:layout_weight="1"
                             android:gravity="center"
                             android:singleLine="true"
@@ -877,7 +948,7 @@
                             android:id="@+id/btnSavePreset"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="0dp"
-                            android:layout_height="40dp"
+                            android:layout_height="38dp"
                             android:layout_marginEnd="8dp"
                             android:layout_weight="1"
                             android:insetTop="0dp"
@@ -893,7 +964,7 @@
                             android:id="@+id/btnLoadPreset"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="0dp"
-                            android:layout_height="40dp"
+                            android:layout_height="38dp"
                             android:layout_weight="1"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
@@ -916,9 +987,9 @@
         android:layout_height="wrap_content"
         android:background="@color/bg_dark"
         android:orientation="vertical"
-        android:paddingHorizontal="16dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="16dp">
+        android:paddingHorizontal="14dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="14dp">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnToggleOverlay"

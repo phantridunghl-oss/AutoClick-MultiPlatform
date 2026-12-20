@@ -29,6 +29,10 @@ jobs:
           pip install -r requirements.txt
           pip install --upgrade pyinstaller
 
+      - name: Ensure app icon assets exist
+        working-directory: autoclick-windows
+        run: python scripts/generate_icon.py
+
       - name: Run core unit tests
         working-directory: autoclick-windows
         run: python -m unittest discover -s tests -v
@@ -36,6 +40,8 @@ jobs:
       - name: Build portable directory with PyInstaller (--onedir)
         run: |
           pyinstaller --noconfirm --clean --onedir --windowed `
+            --icon=autoclick-windows/assets/app_icon.ico `
+            --add-data "autoclick-windows/assets;assets" `
             --paths autoclick-windows `
             --collect-all customtkinter `
             --collect-all pynput `
@@ -43,6 +49,7 @@ jobs:
             --hidden-import=pynput.keyboard._win32 `
             --hidden-import=pynput.mouse._win32 `
             --hidden-import=pystray._win32 `
+            --hidden-import=mss `
             --name AutoClicker-Win `
             autoclick-windows/main.py
 
@@ -137,7 +144,7 @@ jobs:
         id: meta
         run: |
           VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' autoclick-android/app/build.gradle.kts | head -n 1)
-          VER="${VER:-1.2.3}"
+          VER="${VER:-1.4.0}"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
           ls -la release-assets

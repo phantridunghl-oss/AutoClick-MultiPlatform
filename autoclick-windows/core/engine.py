@@ -10,25 +10,33 @@ from .models import (
     AntiDetectionConfig,
     AppConfig,
     ClickMode,
+    PixelTriggerMode,
     StopCondition,
     StopConditionType,
     TargetPoint,
 )
+from .pixel_scanner import PixelScanner, rgb_changed, rgb_matches
 from .win32_input import Win32InputBackend, precise_sleep
 
 
 class ClickEngine:
-    """High-performance multi-mode AutoClick engine with Hybrid Macro, Window Lock & Anti-Detection."""
+    """Zero-Lag multi-mode AutoClick engine with Batched Burst, Pixel Color Trigger, Countdown & Window Lock."""
 
     def __init__(
         self,
         backend: Optional[Win32InputBackend] = None,
+        pixel_scanner: Optional[PixelScanner] = None,
         on_state_change: Optional[Callable[[bool, str], None]] = None,
         on_stats_update: Optional[Callable[[int, int], None]] = None,
+        on_burst_progress: Optional[Callable[[int, int], None]] = None,
+        on_countdown: Optional[Callable[[int], None]] = None,
     ) -> None:
         self.backend = backend or Win32InputBackend()
+        self.pixel_scanner = pixel_scanner or PixelScanner()
         self.on_state_change = on_state_change
         self.on_stats_update = on_stats_update
+        self.on_burst_progress = on_burst_progress
+        self.on_countdown = on_countdown
 
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -63,6 +71,36 @@ class ClickEngine:
                 self.on_stats_update(self._total_clicks, self._completed_cycles)
             except Exception:
                 pass
+
+    def _emit_burst_progress(self, current: int, total: int) -> None:
+        if self.on_burst_progress:
+            try:
+                self.on_burst_progress(current, total)
+            except Exception:
+                pass
+
+    def _emit_countdown(self, seconds_left: int) -> None:
+        if self.on_countdown:
+            try:
+                self.on_countdown(seconds_left)
+            except Exception:
+                pass
+
+    def _run_countdown(self, seconds: int) -> bool:
+        """Run an interruptible countdown before executing. Returns False if stopped."""
+        sec = max(0, min(60, int(seconds)))
+        if sec <= 0:
+            return True
+        try:
+            for remaining in range(sec, 0, -1):
+                if self._stop_event.is_set():
+                    return False
+                self._emit_countdown(remaining)
+                self._emit_state(True, f"⏳ Bắt đầu sau {remaining}s...")
+                precise_sleep(1.0, self._stop_event.is_set)
+            return not self._stop_event.is_set()
+        finally:
+            self._emit_countdown(0)
 
     def _apply_pos_jitter(
         self, pos: Optional[Tuple[int, int]], anti: AntiDetectionConfig
@@ -162,8 +200,8 @@ class ClickEngine:
 
         self._total_clicks += 1
 
-    def trigger_burst(self, config: AppConfig) -> bool:
-        """Fire a one-shot Burst sequence of N clicks and automatically stop."""
+    def trigger_burst(self, config: AppConfig, skip_countdown: bool = False) -> bool:
+        """Fire a one-shot Burst sequence of N clicks (batched SendInput for 0-5ms) and stop."""
         with self._lock:
             if self._running:
                 return False
@@ -173,7 +211,7 @@ class ClickEngine:
             self._running = True
             self._worker = threading.Thread(
                 target=self._run_burst_worker,
-                args=(config,),
+                args=(config, skip_countdown),
                 daemon=True,
                 name="AutoClick-BurstWorker",
             )
@@ -181,7 +219,7 @@ class ClickEngine:
             return True
 
     def start(self, config: AppConfig, force_mode: Optional[str] = None) -> bool:
-        """Start continuous execution (Single, Multi-Target, or Hold-to-Auto Burst)."""
+        """Start continuous execution (Single, Multi-Target, or Burst)."""
         mode = force_mode or config.active_mode
         if mode == ClickMode.BURST.value:
             return self.trigger_burst(config)
@@ -203,6 +241,24 @@ class ClickEngine:
                 args=(config,),
                 daemon=True,
                 name=f"AutoClick-{mode}Worker",
+            )
+            self._worker.start()
+            return True
+
+    def start_pixel_trigger(self, config: AppConfig) -> bool:
+        """Start background Pixel Color Trigger watcher using mss 1x1 capture."""
+        with self._lock:
+            if self._running:
+                return False
+            self._stop_event.clear()
+            self._total_clicks = 0
+            self._completed_cycles = 0
+            self._running = True
+            self._worker = threading.Thread(
+                target=self._run_pixel_trigger_worker,
+                args=(config,),
+                daemon=True,
+                name="AutoClick-PixelTriggerWorker",
             )
             self._worker.start()
             return True
@@ -230,16 +286,41 @@ class ClickEngine:
         worker = self._worker
         if worker and worker.is_alive() and worker is not threading.current_thread():
             worker.join(timeout=1.0)
+        self._emit_countdown(0)
+        self._emit_burst_progress(0, 1)
         self._emit_state(False, "Đã dừng")
 
-    def _run_burst_worker(self, config: AppConfig) -> None:
+    def _execute_burst_sequence(self, config: AppConfig, resume_status: str) -> None:
         burst = config.burst
         anti = config.anti_detection
         count = max(1, min(10000, burst.count))
-        resume_status = f"Đang chạy Burst {count}x..."
-        self._emit_state(True, resume_status)
-        try:
-            base_pos = (burst.fixed_x, burst.fixed_y) if burst.use_fixed_pos else None
+        base_pos = (burst.fixed_x, burst.fixed_y) if burst.use_fixed_pos else None
+        batch_fn = getattr(self.backend, "click_batch", None)
+        can_batch = (
+            batch_fn is not None
+            and burst.delay_ms <= 5
+            and burst.action == ActionType.SINGLE_CLICK.value
+            and not anti.enabled
+        )
+
+        self._emit_burst_progress(0, count)
+        done = 0
+        if can_batch:
+            chunk_cap = 25 if burst.delay_ms == 0 else 5
+            while done < count:
+                if self._stop_event.is_set():
+                    break
+                if not self._wait_for_target_window(config, resume_status):
+                    break
+                chunk = min(chunk_cap, count - done)
+                sent = batch_fn(chunk, button=burst.button, pos=base_pos)
+                done += sent
+                self._total_clicks += sent
+                self._emit_stats()
+                self._emit_burst_progress(done, count)
+                if done < count and burst.delay_ms > 0:
+                    precise_sleep((burst.delay_ms * chunk) / 1000.0, self._stop_event.is_set)
+        else:
             for i in range(count):
                 if self._stop_event.is_set():
                     break
@@ -247,11 +328,23 @@ class ClickEngine:
                     break
                 pos = self._apply_pos_jitter(base_pos, anti)
                 self._perform_action(action=burst.action, button=burst.button, pos=pos)
-                if (i + 1) % 5 == 0 or i == count - 1:
+                done = i + 1
+                if done % 5 == 0 or done == count:
                     self._emit_stats()
+                    self._emit_burst_progress(done, count)
                 if i < count - 1:
                     delay_s = self._apply_time_jitter_sec(burst.delay_ms, anti)
                     precise_sleep(delay_s, self._stop_event.is_set)
+
+    def _run_burst_worker(self, config: AppConfig, skip_countdown: bool = False) -> None:
+        burst = config.burst
+        count = max(1, min(10000, burst.count))
+        resume_status = f"Đang chạy Burst {count}x..."
+        try:
+            if not skip_countdown and not self._run_countdown(config.countdown_seconds):
+                return
+            self._emit_state(True, resume_status)
+            self._execute_burst_sequence(config, resume_status)
             self._completed_cycles = 1
             self._emit_stats()
         finally:
@@ -262,17 +355,31 @@ class ClickEngine:
         anti = config.anti_detection
         resume_status = "Hold-to-Auto đang chạy..."
         self._emit_state(True, resume_status)
+        batch_fn = getattr(self.backend, "click_batch", None)
+        can_batch = (
+            batch_fn is not None
+            and burst.delay_ms <= 5
+            and burst.action == ActionType.SINGLE_CLICK.value
+            and not anti.enabled
+        )
         try:
             base_pos = (burst.fixed_x, burst.fixed_y) if burst.use_fixed_pos else None
             while not self._stop_event.is_set():
                 if not self._wait_for_target_window(config, resume_status):
                     break
-                pos = self._apply_pos_jitter(base_pos, anti)
-                self._perform_action(action=burst.action, button=burst.button, pos=pos)
-                if self._total_clicks % 5 == 0:
+                if can_batch:
+                    sent = batch_fn(4, button=burst.button, pos=base_pos)
+                    self._total_clicks += sent
                     self._emit_stats()
-                delay_s = self._apply_time_jitter_sec(burst.delay_ms, anti)
-                precise_sleep(delay_s, self._stop_event.is_set)
+                    if burst.delay_ms > 0:
+                        precise_sleep((burst.delay_ms * sent) / 1000.0, self._stop_event.is_set)
+                else:
+                    pos = self._apply_pos_jitter(base_pos, anti)
+                    self._perform_action(action=burst.action, button=burst.button, pos=pos)
+                    if self._total_clicks % 5 == 0:
+                        self._emit_stats()
+                    delay_s = self._apply_time_jitter_sec(burst.delay_ms, anti)
+                    precise_sleep(delay_s, self._stop_event.is_set)
             self._emit_stats()
         finally:
             self._emit_state(False, f"Đã thả phím ({self._total_clicks} clicks)")
@@ -281,10 +388,12 @@ class ClickEngine:
         single = config.single
         stop_cfg = config.stop_condition
         anti = config.anti_detection
-        start_time = time.perf_counter()
         resume_status = "Đang chạy Single Target..."
-        self._emit_state(True, resume_status)
         try:
+            if not self._run_countdown(config.countdown_seconds):
+                return
+            start_time = time.perf_counter()
+            self._emit_state(True, resume_status)
             base_pos = None if single.use_current_pos else (single.x, single.y)
             while not self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
                 if not self._wait_for_target_window(config, resume_status):
@@ -312,10 +421,12 @@ class ClickEngine:
             return
         stop_cfg = config.stop_condition
         anti = config.anti_detection
-        start_time = time.perf_counter()
         resume_status = f"Đang chạy kịch bản ({len(targets)} điểm)..."
-        self._emit_state(True, resume_status)
         try:
+            if not self._run_countdown(config.countdown_seconds):
+                return
+            start_time = time.perf_counter()
+            self._emit_state(True, resume_status)
             while not self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
                 for point in targets:
                     if self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
@@ -327,6 +438,50 @@ class ClickEngine:
                 self._emit_stats()
         finally:
             self._emit_state(False, f"Đã dừng ({self._completed_cycles} chu kỳ, {self._total_clicks} clicks)")
+
+    def _run_pixel_trigger_worker(self, config: AppConfig) -> None:
+        px = config.pixel_trigger
+        stop_cfg = config.stop_condition
+        target_rgb = (px.target_r, px.target_g, px.target_b)
+        resume_status = f"🎨 Đang quét màu ({px.x}, {px.y})..."
+        try:
+            if not self._run_countdown(config.countdown_seconds):
+                return
+            start_time = time.perf_counter()
+            self._emit_state(True, resume_status)
+            baseline = self.pixel_scanner.grab_pixel(px.x, px.y)
+            if baseline is None:
+                baseline = target_rgb
+
+            poll_sec = max(0.005, px.poll_interval_ms / 1000.0)
+            while not self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
+                if not self._wait_for_target_window(config, resume_status):
+                    break
+                current = self.pixel_scanner.grab_pixel(px.x, px.y)
+                if current is not None:
+                    triggered = (
+                        rgb_changed(baseline, current, px.tolerance)
+                        if px.mode == PixelTriggerMode.COLOR_CHANGED.value
+                        else rgb_matches(current, target_rgb, px.tolerance)
+                    )
+                    if triggered:
+                        if px.action_mode == "burst":
+                            self._execute_burst_sequence(config, resume_status)
+                        else:
+                            self._perform_action(
+                                action=ActionType.SINGLE_CLICK.value,
+                                button=config.burst.button,
+                                pos=(px.x, px.y),
+                            )
+                        self._completed_cycles += 1
+                        self._emit_stats()
+                        if px.mode == PixelTriggerMode.COLOR_CHANGED.value:
+                            baseline = current
+                        precise_sleep(max(0.08, poll_sec), self._stop_event.is_set)
+                        continue
+                precise_sleep(poll_sec, self._stop_event.is_set)
+        finally:
+            self._emit_state(False, f"Đã dừng quét màu ({self._total_clicks} clicks)")
 
     def _execute_target_point(
         self,

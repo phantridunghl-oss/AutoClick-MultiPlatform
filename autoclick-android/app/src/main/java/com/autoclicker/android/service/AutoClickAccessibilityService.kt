@@ -34,6 +34,13 @@ class AutoClickAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var executionJob: Job? = null
 
+    // Zero-Lag reusable Path & cached StrokeDescription to minimize GC churn during long runs
+    private val reusablePath = Path()
+    private var cachedTapX = Float.NaN
+    private var cachedTapY = Float.NaN
+    private var cachedTapDur = -1L
+    private var cachedTapGesture: GestureDescription? = null
+
     @Volatile
     var isRunning: Boolean = false
         private set
@@ -68,7 +75,6 @@ class AutoClickAccessibilityService : AccessibilityService() {
                 onVolumeDownTrigger?.invoke(mode)
             }
         }
-        // Consume both ACTION_DOWN and ACTION_UP so Android volume panel does not pop up
         return true
     }
 
@@ -85,7 +91,29 @@ class AutoClickAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun startLoop(config: AppConfig, onStateChanged: (Boolean) -> Unit) {
+    private suspend fun runCountdownIfNeeded(
+        seconds: Int,
+        onCountdownTick: ((Int) -> Unit)?
+    ): Boolean {
+        val sec = seconds.coerceIn(0, 60)
+        if (sec <= 0) return true
+        try {
+            for (remaining in sec downTo 1) {
+                if (!isRunning) return false
+                onCountdownTick?.let { cb -> mainHandler.post { cb(remaining) } }
+                delay(1000L)
+            }
+            return isRunning
+        } finally {
+            onCountdownTick?.let { cb -> mainHandler.post { cb(0) } }
+        }
+    }
+
+    fun startLoop(
+        config: AppConfig,
+        onCountdownTick: ((Int) -> Unit)? = null,
+        onStateChanged: (Boolean) -> Unit
+    ) {
         if (isRunning) return
         val targets = config.targets.map { it.copy().normalized() }
         if (targets.isEmpty()) return
@@ -94,10 +122,13 @@ class AutoClickAccessibilityService : AccessibilityService() {
         notifyState(onStateChanged, true)
 
         executionJob = scope.launch {
-            val startTimeMs = SystemClock.elapsedRealtime()
-            var cyclesDone = 0
-            val totalClicks = intArrayOf(0)
             try {
+                if (!runCountdownIfNeeded(config.countdownSeconds, onCountdownTick)) {
+                    return@launch
+                }
+                val startTimeMs = SystemClock.elapsedRealtime()
+                var cyclesDone = 0
+                val totalClicks = intArrayOf(0)
                 while (isActive && !shouldStop(config.stopCondition, cyclesDone, totalClicks[0], startTimeMs)) {
                     for (point in targets) {
                         if (!isActive || shouldStop(config.stopCondition, cyclesDone, totalClicks[0], startTimeMs)) {
@@ -116,17 +147,19 @@ class AutoClickAccessibilityService : AccessibilityService() {
                 }
             } finally {
                 isRunning = false
+                onCountdownTick?.let { cb -> mainHandler.post { cb(0) } }
                 notifyState(onStateChanged, false)
             }
         }
     }
 
-    /**
-     * Burst Click with smart sequential GestureDescription queueing:
-     * waits for each gesture callback (onCompleted/onCancelled) before dispatching the next
-     * so Android's InputDispatcher never drops rapid 10-100+ burst taps.
-     */
-    fun triggerBurst(config: AppConfig, targetPoint: TargetPoint, onStateChanged: (Boolean) -> Unit) {
+    fun triggerBurst(
+        config: AppConfig,
+        targetPoint: TargetPoint,
+        skipCountdown: Boolean = false,
+        onCountdownTick: ((Int) -> Unit)? = null,
+        onStateChanged: (Boolean) -> Unit
+    ) {
         if (isRunning) return
         val count = config.burst.count.coerceIn(1, 10000)
         val baseDelayMs = config.burst.delayMs.coerceAtLeast(0L)
@@ -137,6 +170,9 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
         executionJob = scope.launch {
             try {
+                if (!skipCountdown && !runCountdownIfNeeded(config.countdownSeconds, onCountdownTick)) {
+                    return@launch
+                }
                 for (i in 0 until count) {
                     if (!isActive) break
                     val (x, y) = applyPosJitter(targetPoint.x, targetPoint.y, anti)
@@ -148,8 +184,15 @@ class AutoClickAccessibilityService : AccessibilityService() {
                 }
             } finally {
                 isRunning = false
+                onCountdownTick?.let { cb -> mainHandler.post { cb(0) } }
                 notifyState(onStateChanged, false)
             }
+        }
+    }
+
+    fun dispatchSingleTapAsync(x: Float, y: Float) {
+        scope.launch {
+            dispatchTapQueued(x, y, durationMs = 10L)
         }
     }
 
@@ -213,13 +256,34 @@ class AutoClickAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Reuses Path and cached GestureDescription/StrokeDescription when coordinates & duration match,
+     * dramatically reducing GC allocations and FPS drops during extended Burst or AFK sessions.
+     */
     private suspend fun dispatchTapQueued(x: Float, y: Float, durationMs: Long): Boolean {
         val safeX = x.coerceAtLeast(1f)
         val safeY = y.coerceAtLeast(1f)
-        val path = Path().apply { moveTo(safeX, safeY) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(1L))
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return dispatchAndAwait(gesture, timeoutMs = durationMs + 500L)
+        val safeDur = durationMs.coerceAtLeast(1L)
+
+        val gesture = if (
+            cachedTapGesture != null &&
+            cachedTapX == safeX &&
+            cachedTapY == safeY &&
+            cachedTapDur == safeDur
+        ) {
+            cachedTapGesture!!
+        } else {
+            reusablePath.reset()
+            reusablePath.moveTo(safeX, safeY)
+            val stroke = GestureDescription.StrokeDescription(reusablePath, 0L, safeDur)
+            val built = GestureDescription.Builder().addStroke(stroke).build()
+            cachedTapX = safeX
+            cachedTapY = safeY
+            cachedTapDur = safeDur
+            cachedTapGesture = built
+            built
+        }
+        return dispatchAndAwait(gesture, timeoutMs = safeDur + 500L)
     }
 
     private suspend fun dispatchSwipeQueued(
@@ -229,13 +293,13 @@ class AutoClickAccessibilityService : AccessibilityService() {
         ey: Float,
         durationMs: Long
     ): Boolean {
-        val path = Path().apply {
-            moveTo(sx.coerceAtLeast(1f), sy.coerceAtLeast(1f))
-            lineTo(ex.coerceAtLeast(1f), ey.coerceAtLeast(1f))
-        }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(50L))
+        reusablePath.reset()
+        reusablePath.moveTo(sx.coerceAtLeast(1f), sy.coerceAtLeast(1f))
+        reusablePath.lineTo(ex.coerceAtLeast(1f), ey.coerceAtLeast(1f))
+        val safeDur = durationMs.coerceAtLeast(50L)
+        val stroke = GestureDescription.StrokeDescription(reusablePath, 0L, safeDur)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return dispatchAndAwait(gesture, timeoutMs = durationMs + 700L)
+        return dispatchAndAwait(gesture, timeoutMs = safeDur + 700L)
     }
 
     private suspend fun dispatchAndAwait(gesture: GestureDescription, timeoutMs: Long): Boolean {
