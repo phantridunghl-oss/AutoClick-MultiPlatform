@@ -5,7 +5,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import customtkinter as ctk
 
@@ -38,8 +38,9 @@ from ui.overlay import CountdownOverlay, TargetOverlayManager
 
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
+ctk.set_widget_scaling(1.0)
 
-# Polished Cyber-Minimalist Dark Mode Palette (v1.4.0)
+# Compact Gaming Widget Cyber-Minimalist Palette (v1.4.1)
 BG_MAIN = "#090D16"
 BG_CARD = "#111827"
 BG_INPUT = "#0B1120"
@@ -59,7 +60,54 @@ BTN_SURFACE_HOVER = "#334155"
 TEXT_PRIMARY = "#F8FAFC"
 TEXT_SECONDARY = "#CBD5E1"
 TEXT_MUTED = "#94A3B8"
-CARD_RADIUS = 12
+CARD_RADIUS = 10
+CTRL_HEIGHT = 28
+
+# Tab names (Compact Gaming Widget)
+TAB_BURST = "⚡ Burst"
+TAB_SINGLE = "🖱 Single"
+TAB_MULTI = "🎯 Multi"
+TAB_PIXEL = "🎨 Màu"
+TAB_SETTINGS = "⚙ Cài đặt"
+ALL_TABS = [TAB_BURST, TAB_SINGLE, TAB_MULTI, TAB_PIXEL, TAB_SETTINGS]
+
+# Human-friendly Vietnamese display labels <-> Canonical Enum values
+MOUSE_BTN_TO_VI: Dict[str, str] = {
+    MouseButton.LEFT.value: "Chuột trái",
+    MouseButton.RIGHT.value: "Chuột phải",
+    MouseButton.MIDDLE.value: "Chuột giữa",
+}
+VI_TO_MOUSE_BTN: Dict[str, str] = {v: k for k, v in MOUSE_BTN_TO_VI.items()}
+
+ACTION_TO_VI: Dict[str, str] = {
+    ActionType.SINGLE_CLICK.value: "Click đơn",
+    ActionType.DOUBLE_CLICK.value: "Click đôi",
+    ActionType.LONG_PRESS.value: "Giữ (Long Press)",
+    ActionType.SWIPE.value: "Kéo thả (Swipe)",
+    ActionType.KEY_PRESS.value: "Bấm phím",
+    ActionType.SCROLL_UP.value: "Cuộn lên",
+    ActionType.SCROLL_DOWN.value: "Cuộn xuống",
+}
+VI_TO_ACTION: Dict[str, str] = {v: k for k, v in ACTION_TO_VI.items()}
+
+SINGLE_ACTION_LABELS = [
+    ACTION_TO_VI[ActionType.SINGLE_CLICK.value],
+    ACTION_TO_VI[ActionType.DOUBLE_CLICK.value],
+    ACTION_TO_VI[ActionType.LONG_PRESS.value],
+]
+BURST_ACTION_LABELS = [
+    ACTION_TO_VI[ActionType.SINGLE_CLICK.value],
+    ACTION_TO_VI[ActionType.DOUBLE_CLICK.value],
+]
+ALL_ACTION_LABELS = [ACTION_TO_VI[a.value] for a in ActionType]
+MOUSE_BTN_LABELS = [MOUSE_BTN_TO_VI[b.value] for b in MouseButton]
+
+BURST_TRIGGER_TO_VI: Dict[str, str] = {
+    BurstTriggerMode.PRESS_AND_BURST.value: "Bấm 1 lần → Xả N",
+    BurstTriggerMode.HOLD_TO_AUTO.value: "Giữ chạy / Thả dừng",
+}
+VI_TO_BURST_TRIGGER: Dict[str, str] = {v: k for k, v in BURST_TRIGGER_TO_VI.items()}
+BURST_TRIGGER_LABELS = list(BURST_TRIGGER_TO_VI.values())
 
 
 def _resolve_asset_path(filename: str) -> Optional[Path]:
@@ -95,12 +143,12 @@ def _load_tray_icon_image():
     return img
 
 
-def _make_entry(parent, width: int = 130, placeholder_text: str = "") -> ctk.CTkEntry:
+def _make_entry(parent, width: int = 110, placeholder_text: str = "", height: int = CTRL_HEIGHT) -> ctk.CTkEntry:
     return ctk.CTkEntry(
         parent,
         width=width,
-        height=32,
-        corner_radius=CARD_RADIUS,
+        height=height,
+        corner_radius=8,
         fg_color=BG_INPUT,
         border_width=1,
         border_color=BORDER_INPUT,
@@ -111,26 +159,43 @@ def _make_entry(parent, width: int = 130, placeholder_text: str = "") -> ctk.CTk
     )
 
 
-def _make_option_menu(parent, values, width: int = 160, command=None) -> ctk.CTkOptionMenu:
+def _make_option_menu(
+    parent,
+    values: List[str],
+    width: int = 130,
+    height: int = CTRL_HEIGHT,
+    font_size: int = 12,
+    command=None,
+) -> ctk.CTkOptionMenu:
     return ctk.CTkOptionMenu(
         parent,
         values=values,
         width=width,
-        height=32,
-        corner_radius=CARD_RADIUS,
+        height=height,
+        corner_radius=8,
         fg_color=BG_INPUT,
         button_color=BTN_SURFACE,
         button_hover_color=BTN_SURFACE_HOVER,
         dropdown_fg_color=BG_CARD,
         dropdown_hover_color=BTN_SURFACE,
         text_color=TEXT_PRIMARY,
-        font=ctk.CTkFont(family="Segoe UI", size=12),
+        font=ctk.CTkFont(family="Segoe UI", size=font_size),
         command=command,
     )
 
 
+def _make_field_label(parent, text: str) -> ctk.CTkLabel:
+    return ctk.CTkLabel(
+        parent,
+        text=text,
+        text_color=TEXT_MUTED,
+        font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+        anchor="w",
+    )
+
+
 class TargetEditorDialog(ctk.CTkToplevel):
-    """Cyber-Minimalist dialog to create or edit a Multi-Target point."""
+    """Compact dialog to create or edit a Multi-Target point."""
 
     def __init__(
         self,
@@ -140,8 +205,8 @@ class TargetEditorDialog(ctk.CTkToplevel):
         on_pick_request,
     ) -> None:
         super().__init__(parent)
-        self.title("Chỉnh sửa điểm mục tiêu" if point else "Thêm điểm mục tiêu")
-        self.geometry("430x580")
+        self.title("Chỉnh sửa điểm" if point else "Thêm điểm mục tiêu")
+        self.geometry("390x470")
         self.resizable(False, False)
         self.configure(fg_color=BG_MAIN)
         self.attributes("-topmost", True)
@@ -158,144 +223,124 @@ class TargetEditorDialog(ctk.CTkToplevel):
             border_color=BORDER_SUBTLE,
             corner_radius=CARD_RADIUS,
         )
-        frame.pack(fill="both", expand=True, padx=14, pady=14)
-        frame.grid_columnconfigure(0, weight=1)
-        frame.grid_columnconfigure(1, weight=0)
-        frame.grid_columnconfigure(2, weight=0)
+        frame.pack(fill="both", expand=True, padx=8, pady=8)
+        frame.grid_columnconfigure(0, weight=1, uniform="dlg")
+        frame.grid_columnconfigure(1, weight=1, uniform="dlg")
 
-        lbl_font = ctk.CTkFont(family="Segoe UI", size=12)
-
-        ctk.CTkLabel(frame, text="Tên ghi chú (tùy chọn)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=0, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.ent_label = _make_entry(frame, width=180, placeholder_text="VD: Nút Nhận")
+        # Row 0: Label
+        _make_field_label(frame, "Tên ghi chú").grid(row=0, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 1))
+        self.ent_label = _make_entry(frame, width=320, placeholder_text="VD: Nút Nhận")
         self.ent_label.insert(0, p.label)
-        self.ent_label.grid(row=0, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=6)
+        self.ent_label.grid(row=1, column=0, columnspan=2, sticky="ew", padx=6, pady=(0, 6))
 
-        ctk.CTkLabel(frame, text="Tọa độ (X, Y)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=1, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.ent_x = _make_entry(frame, width=84)
+        # Row 2: X, Y + Pick
+        _make_field_label(frame, "Tọa độ (X, Y)").grid(row=2, column=0, columnspan=2, sticky="w", padx=6, pady=(2, 1))
+        xy_row = ctk.CTkFrame(frame, fg_color="transparent")
+        xy_row.grid(row=3, column=0, columnspan=2, sticky="ew", padx=6, pady=(0, 6))
+        self.ent_x = _make_entry(xy_row, width=82, placeholder_text="X")
         self.ent_x.insert(0, str(p.x))
-        self.ent_x.grid(row=1, column=1, sticky="e", padx=(0, 6), pady=6)
-        self.ent_y = _make_entry(frame, width=84)
+        self.ent_x.pack(side="left", padx=(0, 4))
+        self.ent_y = _make_entry(xy_row, width=82, placeholder_text="Y")
         self.ent_y.insert(0, str(p.y))
-        self.ent_y.grid(row=1, column=2, sticky="e", padx=(0, 6), pady=6)
-
+        self.ent_y.pack(side="left", padx=(0, 6))
         ctk.CTkButton(
-            frame,
-            text="🎯 Pick tọa độ",
-            height=30,
-            corner_radius=CARD_RADIUS,
+            xy_row,
+            text="🎯 Pick",
+            height=CTRL_HEIGHT,
+            corner_radius=8,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._pick_start,
-        ).grid(row=2, column=1, columnspan=2, sticky="ew", padx=(0, 6), pady=(0, 8))
+        ).pack(side="left", fill="x", expand=True)
 
-        ctk.CTkLabel(frame, text="Thao tác", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=3, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.cmb_action = _make_option_menu(frame, values=[a.value for a in ActionType], width=180)
-        self.cmb_action.set(p.action)
-        self.cmb_action.grid(row=3, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=6)
+        # Row 4: Action + Mouse Button
+        _make_field_label(frame, "Thao tác").grid(row=4, column=0, sticky="w", padx=6, pady=(2, 1))
+        _make_field_label(frame, "Nút chuột").grid(row=4, column=1, sticky="w", padx=6, pady=(2, 1))
+        self.cmb_action = _make_option_menu(frame, values=ALL_ACTION_LABELS, width=160)
+        self.cmb_action.set(ACTION_TO_VI.get(p.action, ACTION_TO_VI[ActionType.SINGLE_CLICK.value]))
+        self.cmb_action.grid(row=5, column=0, sticky="ew", padx=6, pady=(0, 6))
+        self.cmb_button = _make_option_menu(frame, values=MOUSE_BTN_LABELS, width=160)
+        self.cmb_button.set(MOUSE_BTN_TO_VI.get(p.button, MOUSE_BTN_TO_VI[MouseButton.LEFT.value]))
+        self.cmb_button.grid(row=5, column=1, sticky="ew", padx=6, pady=(0, 6))
 
-        ctk.CTkLabel(frame, text="Nút chuột", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=4, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.cmb_button = _make_option_menu(frame, values=[b.value for b in MouseButton], width=180)
-        self.cmb_button.set(p.button)
-        self.cmb_button.grid(row=4, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=6)
-
-        ctk.CTkLabel(frame, text="Độ trễ sau điểm (ms)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=5, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.ent_delay = _make_entry(frame, width=180)
+        # Row 6: Delay + Repeats
+        _make_field_label(frame, "Độ trễ sau điểm (ms)").grid(row=6, column=0, sticky="w", padx=6, pady=(2, 1))
+        _make_field_label(frame, "Số lần lặp").grid(row=6, column=1, sticky="w", padx=6, pady=(2, 1))
+        self.ent_delay = _make_entry(frame, width=160)
         self.ent_delay.insert(0, str(p.delay_ms))
-        self.ent_delay.grid(row=5, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=6)
-
-        ctk.CTkLabel(frame, text="Số lần lặp", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=6, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.ent_repeats = _make_entry(frame, width=180)
+        self.ent_delay.grid(row=7, column=0, sticky="ew", padx=6, pady=(0, 6))
+        self.ent_repeats = _make_entry(frame, width=160)
         self.ent_repeats.insert(0, str(p.repeats))
-        self.ent_repeats.grid(row=6, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=6)
+        self.ent_repeats.grid(row=7, column=1, sticky="ew", padx=6, pady=(0, 6))
 
-        ctk.CTkLabel(frame, text="Giữ Long Press (ms)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=7, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.ent_hold = _make_entry(frame, width=180)
+        # Row 8: Hold + Swipe duration
+        _make_field_label(frame, "Giữ Long Press (ms)").grid(row=8, column=0, sticky="w", padx=6, pady=(2, 1))
+        _make_field_label(frame, "Thời gian Swipe (ms)").grid(row=8, column=1, sticky="w", padx=6, pady=(2, 1))
+        self.ent_hold = _make_entry(frame, width=160)
         self.ent_hold.insert(0, str(p.hold_ms))
-        self.ent_hold.grid(row=7, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=6)
+        self.ent_hold.grid(row=9, column=0, sticky="ew", padx=6, pady=(0, 6))
+        self.ent_swipe_dur = _make_entry(frame, width=160)
+        self.ent_swipe_dur.insert(0, str(p.swipe_duration_ms))
+        self.ent_swipe_dur.grid(row=9, column=1, sticky="ew", padx=6, pady=(0, 6))
 
-        ctk.CTkLabel(frame, text="Điểm cuối Drag/Swipe", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=8, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.ent_sx = _make_entry(frame, width=84)
+        # Row 10: Swipe End X, Y + Pick
+        _make_field_label(frame, "Điểm cuối Drag/Swipe").grid(row=10, column=0, columnspan=2, sticky="w", padx=6, pady=(2, 1))
+        sxy_row = ctk.CTkFrame(frame, fg_color="transparent")
+        sxy_row.grid(row=11, column=0, columnspan=2, sticky="ew", padx=6, pady=(0, 6))
+        self.ent_sx = _make_entry(sxy_row, width=82, placeholder_text="End X")
         self.ent_sx.insert(0, str(p.swipe_end_x))
-        self.ent_sx.grid(row=8, column=1, sticky="e", padx=(0, 6), pady=6)
-        self.ent_sy = _make_entry(frame, width=84)
+        self.ent_sx.pack(side="left", padx=(0, 4))
+        self.ent_sy = _make_entry(sxy_row, width=82, placeholder_text="End Y")
         self.ent_sy.insert(0, str(p.swipe_end_y))
-        self.ent_sy.grid(row=8, column=2, sticky="e", padx=(0, 6), pady=6)
-
+        self.ent_sy.pack(side="left", padx=(0, 6))
         ctk.CTkButton(
-            frame,
-            text="🎯 Pick điểm cuối Drag/Swipe",
-            height=30,
-            corner_radius=CARD_RADIUS,
+            sxy_row,
+            text="🎯 Pick cuối",
+            height=CTRL_HEIGHT,
+            corner_radius=8,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._pick_end,
-        ).grid(row=9, column=1, columnspan=2, sticky="ew", padx=(0, 6), pady=(0, 8))
+        ).pack(side="left", fill="x", expand=True)
 
-        ctk.CTkLabel(frame, text="Thời gian Drag/Swipe (ms)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=10, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.ent_swipe_dur = _make_entry(frame, width=180)
-        self.ent_swipe_dur.insert(0, str(p.swipe_duration_ms))
-        self.ent_swipe_dur.grid(row=10, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=6)
-
-        ctk.CTkLabel(frame, text="Phím (Key Press)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=11, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.ent_key_name = _make_entry(frame, width=180, placeholder_text="Space, Enter, A, F1...")
+        # Row 12: Key Press + Scroll amount
+        _make_field_label(frame, "Phím (Key Press)").grid(row=12, column=0, sticky="w", padx=6, pady=(2, 1))
+        _make_field_label(frame, "Nấc cuộn (Scroll)").grid(row=12, column=1, sticky="w", padx=6, pady=(2, 1))
+        self.ent_key_name = _make_entry(frame, width=160, placeholder_text="Space, Enter, A...")
         self.ent_key_name.insert(0, p.key_name)
-        self.ent_key_name.grid(row=11, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=6)
-
-        ctk.CTkLabel(frame, text="Số nấc cuộn (Scroll)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=12, column=0, sticky="w", padx=(6, 8), pady=6
-        )
-        self.ent_scroll_amount = _make_entry(frame, width=180)
+        self.ent_key_name.grid(row=13, column=0, sticky="ew", padx=6, pady=(0, 8))
+        self.ent_scroll_amount = _make_entry(frame, width=160)
         self.ent_scroll_amount.insert(0, str(p.scroll_amount))
-        self.ent_scroll_amount.grid(row=12, column=1, columnspan=2, sticky="e", padx=(0, 6), pady=6)
+        self.ent_scroll_amount.grid(row=13, column=1, sticky="ew", padx=6, pady=(0, 8))
 
         btn_row = ctk.CTkFrame(frame, fg_color="transparent")
-        btn_row.grid(row=13, column=0, columnspan=3, sticky="ew", padx=6, pady=(16, 4))
+        btn_row.grid(row=14, column=0, columnspan=2, sticky="ew", padx=6, pady=(6, 4))
         ctk.CTkButton(
             btn_row,
             text="Lưu điểm",
-            height=36,
-            corner_radius=CARD_RADIUS,
+            height=32,
+            corner_radius=8,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             text_color=BG_MAIN,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self._save,
-        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        ).pack(side="left", expand=True, fill="x", padx=(0, 4))
         ctk.CTkButton(
             btn_row,
             text="Hủy",
-            height=36,
-            corner_radius=CARD_RADIUS,
+            height=32,
+            corner_radius=8,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self.destroy,
-        ).pack(side="left", expand=True, fill="x", padx=(6, 0))
+        ).pack(side="left", expand=True, fill="x", padx=(4, 0))
 
     def _pick_start(self) -> None:
         self.withdraw()
@@ -323,11 +368,13 @@ class TargetEditorDialog(ctk.CTkToplevel):
 
     def _save(self) -> None:
         try:
+            action_val = VI_TO_ACTION.get(self.cmb_action.get(), ActionType.SINGLE_CLICK.value)
+            btn_val = VI_TO_MOUSE_BTN.get(self.cmb_button.get(), MouseButton.LEFT.value)
             pt = TargetPoint(
                 x=int(self.ent_x.get()),
                 y=int(self.ent_y.get()),
-                action=self.cmb_action.get(),
-                button=self.cmb_button.get(),
+                action=action_val,
+                button=btn_val,
                 delay_ms=int(self.ent_delay.get()),
                 repeats=int(self.ent_repeats.get()),
                 hold_ms=int(self.ent_hold.get()),
@@ -346,13 +393,13 @@ class TargetEditorDialog(ctk.CTkToplevel):
 
 
 class AutoClickerApp(ctk.CTk):
-    """Polished Cyber-Minimalist Dark Mode Windows AutoClicker v1.4.0."""
+    """Compact Gaming Widget Windows AutoClicker v1.4.1 (430x470)."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.title(f"AutoClicker Pro v{APP_VERSION} — Windows")
-        self.geometry("580x785")
-        self.minsize(540, 720)
+        self.title(f"AutoClicker v{APP_VERSION}")
+        self.geometry("430x470")
+        self.minsize(410, 440)
         self.configure(fg_color=BG_MAIN)
         self._apply_window_icon()
 
@@ -365,7 +412,9 @@ class AutoClickerApp(ctk.CTk):
         self.tray_icon = None
         self._tray_thread: Optional[threading.Thread] = None
         self._pending_update: Optional[dict] = None
-        self._updating = False
+        self._topmost_on = False
+        self._active_tab = TAB_BURST
+        self._tab_frames: Dict[str, ctk.CTkFrame] = {}
 
         self.engine = ClickEngine(
             pixel_scanner=self.pixel_scanner,
@@ -396,6 +445,7 @@ class AutoClickerApp(ctk.CTk):
 
         for idx in range(3):
             self.bind(f"<Control-Key-{idx + 1}>", lambda _e, i=idx: self._switch_profile_by_index(i))
+        self.bind("<Control-s>", lambda _e: self._save_current_profile())
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(1200, lambda: self._check_for_updates(silent=True))
@@ -419,101 +469,110 @@ class AutoClickerApp(ctk.CTk):
 
     # ------------------------------------------------------------------ UI Build
     def _build_ui(self) -> None:
-        # 1. Minimalist Header Bar
+        # 1. Compact Single-Row Header (height = 36px)
         top_bar = ctk.CTkFrame(
             self,
+            height=36,
             fg_color=BG_CARD,
             border_width=1,
             border_color=BORDER_SUBTLE,
             corner_radius=CARD_RADIUS,
         )
-        top_bar.pack(fill="x", padx=14, pady=(12, 6))
+        top_bar.pack(fill="x", padx=8, pady=(6, 4))
+        top_bar.pack_propagate(False)
         self.top_bar = top_bar
 
-        brand_box = ctk.CTkFrame(top_bar, fg_color="transparent")
-        brand_box.pack(side="left", padx=12, pady=9)
-
         ctk.CTkLabel(
-            brand_box,
-            text="⚡ AutoClicker Pro",
+            top_bar,
+            text=f"⚡ AutoClicker v{APP_VERSION}",
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
-        ).pack(side="left")
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+        ).pack(side="left", padx=(8, 4))
 
-        version_badge = ctk.CTkFrame(
-            brand_box,
-            fg_color="#0E293B",
-            border_width=1,
-            border_color=ACCENT_CYAN,
-            corner_radius=8,
-        )
-        version_badge.pack(side="left", padx=(8, 0))
-        ctk.CTkLabel(
-            version_badge,
-            text=f"v{APP_VERSION}",
-            text_color=ACCENT_CYAN,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-        ).pack(padx=7, pady=1)
-
-        self.sw_topmost = ctk.CTkSwitch(
+        # Right-side action buttons: 📌 Top | 🗕 Mini | 🔄 Update
+        self.btn_topmost = ctk.CTkButton(
             top_bar,
-            text="Top",
+            text="📌 Top",
+            width=48,
+            height=24,
+            corner_radius=7,
+            fg_color=BTN_SURFACE,
+            hover_color=BTN_SURFACE_HOVER,
+            text_color=TEXT_SECONDARY,
+            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
             command=self._toggle_topmost,
-            width=64,
-            switch_width=34,
-            switch_height=18,
-            progress_color=ACCENT_CYAN,
-            fg_color=BTN_SURFACE,
-            button_color=TEXT_PRIMARY,
-            text_color=TEXT_SECONDARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
         )
-        self.sw_topmost.pack(side="right", padx=(4, 12), pady=9)
+        self.btn_topmost.pack(side="right", padx=(2, 6))
 
         ctk.CTkButton(
             top_bar,
-            text="⏷",
-            width=32,
-            height=30,
-            corner_radius=CARD_RADIUS,
-            fg_color=BTN_SURFACE,
-            hover_color=BTN_SURFACE_HOVER,
-            text_color=TEXT_SECONDARY,
-            font=ctk.CTkFont(size=12, weight="bold"),
-            command=self._minimize_to_tray,
-        ).pack(side="right", padx=3, pady=9)
-
-        ctk.CTkButton(
-            top_bar,
-            text="↙ Mini",
-            width=64,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            text="🗕 Mini",
+            width=50,
+            height=24,
+            corner_radius=7,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
             command=self._enter_mini_bar,
-        ).pack(side="right", padx=3, pady=9)
+        ).pack(side="right", padx=2)
 
         self.btn_check_update = ctk.CTkButton(
             top_bar,
-            text="🔄 Cập nhật",
-            width=92,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            text="🔄",
+            width=26,
+            height=24,
+            corner_radius=7,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11),
             command=lambda: self._check_for_updates(silent=False),
         )
-        self.btn_check_update.pack(side="right", padx=3, pady=9)
+        self.btn_check_update.pack(side="right", padx=2)
+
+        # Inline Profile Switcher + tiny '+' and '🗑' buttons
+        ctk.CTkButton(
+            top_bar,
+            text="🗑",
+            width=24,
+            height=24,
+            corner_radius=7,
+            fg_color="#3B1219",
+            hover_color=ACCENT_RED,
+            text_color="#FECACA",
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            command=self._delete_current_profile,
+        ).pack(side="right", padx=(1, 3))
+
+        ctk.CTkButton(
+            top_bar,
+            text="+",
+            width=24,
+            height=24,
+            corner_radius=7,
+            fg_color=BTN_SURFACE,
+            hover_color=ACCENT_CYAN,
+            text_color=ACCENT_CYAN,
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            command=self._create_new_profile,
+        ).pack(side="right", padx=1)
+
+        self.cmb_profile = _make_option_menu(
+            top_bar,
+            values=self.profile_mgr.list_names(),
+            width=82,
+            height=24,
+            font_size=11,
+            command=self._on_profile_selected,
+        )
+        self.cmb_profile.pack(side="right", padx=(2, 2))
 
         # Hidden In-App Update Notification Banner
         self.update_banner = ctk.CTkFrame(
             self,
-            corner_radius=CARD_RADIUS,
+            height=30,
+            corner_radius=8,
             fg_color="#0C2D3E",
             border_width=1,
             border_color=ACCENT_CYAN,
@@ -522,77 +581,60 @@ class AutoClickerApp(ctk.CTk):
             self.update_banner,
             text="",
             text_color="#E0F2FE",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
         )
-        self.lbl_update_msg.pack(side="left", padx=12, pady=7)
+        self.lbl_update_msg.pack(side="left", padx=8, pady=3)
         self.btn_update_now = ctk.CTkButton(
             self.update_banner,
-            text="Cập nhật ngay",
-            width=112,
-            height=28,
-            corner_radius=CARD_RADIUS,
+            text="Tải ngay",
+            width=74,
+            height=22,
+            corner_radius=6,
             fg_color=ACCENT_AMBER,
             hover_color=ACCENT_AMBER_HOVER,
             text_color=BG_MAIN,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._start_update_download,
         )
-        self.btn_update_now.pack(side="right", padx=10, pady=6)
+        self.btn_update_now.pack(side="right", padx=6, pady=3)
 
-        # 2. Prominent Activation & Dual Hotkey Status Card
-        ctrl_card = ctk.CTkFrame(
+        # 2. Combined Activation & Dual Hotkey Row (1 compact row, height=34 controls)
+        ctrl_row = ctk.CTkFrame(
             self,
             fg_color=BG_CARD,
             border_width=1,
             border_color=BORDER_SUBTLE,
             corner_radius=CARD_RADIUS,
         )
-        ctrl_card.pack(fill="x", padx=14, pady=6)
+        ctrl_row.pack(fill="x", padx=8, pady=(0, 4))
+        ctrl_row.grid_columnconfigure(0, weight=11, uniform="act")
+        ctrl_row.grid_columnconfigure(1, weight=9, uniform="act")
+        ctrl_row.grid_columnconfigure(2, weight=10, uniform="act")
 
         self._hotkey_value = "F6"
         self._burst_hotkey_value = ""
         self._binding_target: Optional[str] = None
-        self._bind_default_color = BG_CARD
+        self._bind_default_color = BG_INPUT
 
         self.btn_start_stop = ctk.CTkButton(
-            ctrl_card,
-            text="▶ BẮT ĐẦU (F6)",
-            height=42,
-            corner_radius=CARD_RADIUS,
+            ctrl_row,
+            text="▶ BẮT ĐẦU",
+            height=34,
+            corner_radius=8,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             text_color=BG_MAIN,
-            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self._toggle_start_stop,
         )
-        self.btn_start_stop.pack(fill="x", padx=12, pady=(12, 10))
+        self.btn_start_stop.grid(row=0, column=0, sticky="ew", padx=(6, 4), pady=5)
 
-        hk_grid = ctk.CTkFrame(ctrl_card, fg_color="transparent")
-        hk_grid.pack(fill="x", padx=12, pady=(0, 12))
-        hk_grid.grid_columnconfigure(0, weight=1, uniform="hk")
-        hk_grid.grid_columnconfigure(1, weight=1, uniform="hk")
-
-        hk_auto_card = ctk.CTkFrame(
-            hk_grid,
-            fg_color=BG_INPUT,
-            border_width=1,
-            border_color=BORDER_SUBTLE,
-            corner_radius=CARD_RADIUS,
-        )
-        hk_auto_card.grid(row=0, column=0, sticky="ew", padx=(0, 6))
-        ctk.CTkLabel(
-            hk_auto_card,
-            text="Bật / Tắt Auto",
-            text_color=TEXT_SECONDARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-        ).pack(side="left", padx=(10, 6), pady=8)
         self.btn_hotkey = ctk.CTkButton(
-            hk_auto_card,
-            text="[ F6 ]",
-            width=96,
-            height=28,
+            ctrl_row,
+            text="Auto: [ F6 ]",
+            height=34,
             corner_radius=8,
-            fg_color=BG_CARD,
+            fg_color=BG_INPUT,
             hover_color=BTN_SURFACE_HOVER,
             border_width=1,
             border_color=BORDER_INPUT,
@@ -600,29 +642,14 @@ class AutoClickerApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=lambda: self._begin_bind("main"),
         )
-        self.btn_hotkey.pack(side="right", padx=8, pady=6)
+        self.btn_hotkey.grid(row=0, column=1, sticky="ew", padx=2, pady=5)
 
-        hk_burst_card = ctk.CTkFrame(
-            hk_grid,
-            fg_color=BG_INPUT,
-            border_width=1,
-            border_color=BORDER_SUBTLE,
-            corner_radius=CARD_RADIUS,
-        )
-        hk_burst_card.grid(row=0, column=1, sticky="ew", padx=(6, 0))
-        ctk.CTkLabel(
-            hk_burst_card,
-            text="Bắn Burst",
-            text_color=TEXT_SECONDARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-        ).pack(side="left", padx=(10, 6), pady=8)
         self.btn_burst_hotkey = ctk.CTkButton(
-            hk_burst_card,
-            text="[ Chưa gán ]",
-            width=96,
-            height=28,
+            ctrl_row,
+            text="Burst: [ — ]",
+            height=34,
             corner_radius=8,
-            fg_color=BG_CARD,
+            fg_color=BG_INPUT,
             hover_color=BTN_SURFACE_HOVER,
             border_width=1,
             border_color=BORDER_INPUT,
@@ -630,254 +657,188 @@ class AutoClickerApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=lambda: self._begin_bind("burst"),
         )
-        self.btn_burst_hotkey.pack(side="right", padx=8, pady=6)
+        self.btn_burst_hotkey.grid(row=0, column=2, sticky="ew", padx=(4, 6), pady=5)
 
-        # 3. Multi-Profile Switcher Card
-        profile_bar = ctk.CTkFrame(
+        # 3. Slim Segmented Tab Selector (height=28)
+        self.seg_tabs = ctk.CTkSegmentedButton(
+            self,
+            values=ALL_TABS,
+            height=28,
+            corner_radius=8,
+            fg_color=BG_CARD,
+            selected_color=ACCENT_CYAN,
+            selected_hover_color=ACCENT_CYAN_HOVER,
+            unselected_color=BG_CARD,
+            unselected_hover_color=BTN_SURFACE,
+            text_color=TEXT_PRIMARY,
+            text_color_disabled=TEXT_MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=self._on_tab_changed,
+        )
+        self.seg_tabs.pack(fill="x", padx=8, pady=(0, 4))
+        self.seg_tabs.set(TAB_BURST)
+
+        # 4. Main Compact Tab Content Card
+        self.tab_container = ctk.CTkFrame(
             self,
             fg_color=BG_CARD,
             border_width=1,
             border_color=BORDER_SUBTLE,
             corner_radius=CARD_RADIUS,
         )
-        profile_bar.pack(fill="x", padx=14, pady=(2, 6))
-        self.profile_bar = profile_bar
+        self.tab_container.pack(fill="both", expand=True, padx=8, pady=(0, 4))
+        self.tab_container.grid_rowconfigure(0, weight=1)
+        self.tab_container.grid_columnconfigure(0, weight=1)
 
-        ctk.CTkLabel(
-            profile_bar,
-            text="Profile (Ctrl+1/2/3)",
-            text_color=TEXT_SECONDARY,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-        ).pack(side="left", padx=(12, 8), pady=8)
-        self.cmb_profile = _make_option_menu(
-            profile_bar,
-            values=self.profile_mgr.list_names(),
-            width=160,
-            command=self._on_profile_selected,
-        )
-        self.cmb_profile.pack(side="left", padx=4, pady=8)
+        for name in ALL_TABS:
+            frame = ctk.CTkFrame(self.tab_container, fg_color="transparent")
+            frame.grid(row=0, column=0, sticky="nsew")
+            self._tab_frames[name] = frame
 
-        ctk.CTkButton(
-            profile_bar,
-            text="🗑",
-            width=32,
-            height=30,
-            corner_radius=CARD_RADIUS,
-            fg_color=ACCENT_RED,
-            hover_color=ACCENT_RED_HOVER,
-            text_color="#FFFFFF",
-            command=self._delete_current_profile,
-        ).pack(side="right", padx=(3, 10), pady=8)
-        ctk.CTkButton(
-            profile_bar,
-            text="✏",
-            width=32,
-            height=30,
-            corner_radius=CARD_RADIUS,
-            fg_color=BTN_SURFACE,
-            hover_color=BTN_SURFACE_HOVER,
-            text_color=TEXT_PRIMARY,
-            command=self._rename_current_profile,
-        ).pack(side="right", padx=3, pady=8)
-        ctk.CTkButton(
-            profile_bar,
-            text="＋",
-            width=32,
-            height=30,
-            corner_radius=CARD_RADIUS,
-            fg_color=ACCENT_CYAN,
-            hover_color=ACCENT_CYAN_HOVER,
-            text_color=BG_MAIN,
-            font=ctk.CTkFont(size=14, weight="bold"),
-            command=self._create_new_profile,
-        ).pack(side="right", padx=3, pady=8)
-        ctk.CTkButton(
-            profile_bar,
-            text="💾",
-            width=32,
-            height=30,
-            corner_radius=CARD_RADIUS,
-            fg_color=BTN_SURFACE,
-            hover_color=BTN_SURFACE_HOVER,
-            text_color=ACCENT_GREEN,
-            command=self._save_current_profile,
-        ).pack(side="right", padx=3, pady=8)
-
-        # 4. Main Tabbed Workspace Card
-        self.tabs = ctk.CTkTabview(
-            self,
-            corner_radius=CARD_RADIUS,
-            fg_color=BG_CARD,
-            border_width=1,
-            border_color=BORDER_SUBTLE,
-            segmented_button_fg_color=BG_INPUT,
-            segmented_button_selected_color=ACCENT_CYAN,
-            segmented_button_selected_hover_color=ACCENT_CYAN_HOVER,
-            segmented_button_unselected_color=BG_INPUT,
-            segmented_button_unselected_hover_color=BTN_SURFACE,
-            text_color=TEXT_PRIMARY,
-            command=self._sync_target_overlay,
-        )
-        self.tabs.pack(fill="both", expand=True, padx=14, pady=(2, 6))
-
-        self.tab_burst = self.tabs.add("Burst Click")
-        self.tab_single = self.tabs.add("Single")
-        self.tab_multi = self.tabs.add("Multi-Target")
-        self.tab_pixel = self.tabs.add("🎨 Quét màu")
-        self.tab_settings = self.tabs.add("Cài đặt")
+        self.tab_burst = self._tab_frames[TAB_BURST]
+        self.tab_single = self._tab_frames[TAB_SINGLE]
+        self.tab_multi = self._tab_frames[TAB_MULTI]
+        self.tab_pixel = self._tab_frames[TAB_PIXEL]
+        self.tab_settings = self._tab_frames[TAB_SETTINGS]
 
         self._build_burst_tab()
         self._build_single_tab()
         self._build_multi_tab()
         self._build_pixel_tab()
         self._build_settings_tab()
+        self._show_tab(TAB_BURST)
 
-        # 5. Footer Status Bar
+        # 5. Slim Bottom Status Bar (height = 24px)
         footer = ctk.CTkFrame(
             self,
+            height=24,
             fg_color=BG_CARD,
             border_width=1,
             border_color=BORDER_SUBTLE,
-            corner_radius=CARD_RADIUS,
-            height=38,
+            corner_radius=8,
         )
-        footer.pack(fill="x", padx=14, pady=(2, 12))
+        footer.pack(fill="x", padx=8, pady=(0, 6))
+        footer.pack_propagate(False)
+
         self.lbl_status = ctk.CTkLabel(
             footer,
             text="● Sẵn sàng",
             text_color=ACCENT_CYAN,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
         )
-        self.lbl_status.pack(side="left", padx=12, pady=7)
+        self.lbl_status.pack(side="left", padx=8)
+
         self.lbl_stats = ctk.CTkLabel(
             footer,
-            text="Clicks: 0  |  Chu kỳ: 0",
+            text="Clicks: 0 | Chu kỳ: 0",
             text_color=TEXT_SECONDARY,
-            font=ctk.CTkFont(family="Consolas", size=12),
+            font=ctk.CTkFont(family="Consolas", size=11),
         )
-        self.lbl_stats.pack(side="right", padx=12, pady=7)
+        self.lbl_stats.pack(side="right", padx=8)
 
+    # ------------------------------------------------------------ Tab Builders
     def _build_burst_tab(self) -> None:
         f = self.tab_burst
-        lbl_font = ctk.CTkFont(family="Segoe UI", size=12)
+        f.grid_columnconfigure(0, weight=1, uniform="bcol")
+        f.grid_columnconfigure(1, weight=1, uniform="bcol")
 
-        q_row = ctk.CTkFrame(f, fg_color="transparent")
-        q_row.pack(fill="x", padx=12, pady=(8, 6))
-        ctk.CTkLabel(
-            q_row,
-            text="1 Click = N Click (Zero-Lag Batch 0–5ms)",
-            text_color=ACCENT_AMBER,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-        ).pack(side="left")
-        for n in (100, 50, 10):
+        # Row 0: Quick preset chips (10x | 50x | 100x) + Count input
+        r0 = ctk.CTkFrame(f, fg_color="transparent")
+        r0.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(8, 4))
+        _make_field_label(r0, "Số lượng:").pack(side="left", padx=(0, 6))
+        for n in (10, 50, 100):
             ctk.CTkButton(
-                q_row,
+                r0,
                 text=f"{n}x",
-                width=54,
-                height=28,
-                corner_radius=CARD_RADIUS,
+                width=42,
+                height=CTRL_HEIGHT,
+                corner_radius=8,
                 fg_color=BTN_SURFACE,
                 hover_color=ACCENT_AMBER,
                 text_color=TEXT_PRIMARY,
                 font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
                 command=lambda val=n: self._set_burst_count(val),
-            ).pack(side="right", padx=3)
+            ).pack(side="left", padx=2)
+        self.ent_burst_count = _make_entry(r0, width=82, placeholder_text="50")
+        self.ent_burst_count.pack(side="right", fill="x", expand=True, padx=(6, 0))
 
-        grid = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=CARD_RADIUS)
-        grid.pack(fill="x", padx=12, pady=6)
-        grid.grid_columnconfigure(0, weight=1)
-        grid.grid_columnconfigure(1, weight=0)
+        # Row 1: Delay (ms) | Trigger mode
+        _make_field_label(f, "Độ trễ giữa click (ms)").grid(row=1, column=0, sticky="w", padx=(8, 4), pady=(4, 1))
+        _make_field_label(f, "Kiểu kích hoạt").grid(row=1, column=1, sticky="w", padx=(4, 8), pady=(4, 1))
+        self.ent_burst_delay = _make_entry(f, width=160, placeholder_text="0")
+        self.ent_burst_delay.grid(row=2, column=0, sticky="ew", padx=(8, 4), pady=(0, 4))
+        self.cmb_burst_trigger = _make_option_menu(f, values=BURST_TRIGGER_LABELS, width=160)
+        self.cmb_burst_trigger.grid(row=2, column=1, sticky="ew", padx=(4, 8), pady=(0, 4))
 
-        ctk.CTkLabel(grid, text="Số lượng Burst (1–10.000)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=0, column=0, sticky="w", padx=12, pady=(10, 6)
-        )
-        self.ent_burst_count = _make_entry(grid, width=210)
-        self.ent_burst_count.grid(row=0, column=1, sticky="e", padx=12, pady=(10, 6))
+        # Row 2: Mouse Button | Fire Test Burst button
+        _make_field_label(f, "Nút chuột").grid(row=3, column=0, sticky="w", padx=(8, 4), pady=(4, 1))
+        _make_field_label(f, "Thao tác nhanh").grid(row=3, column=1, sticky="w", padx=(4, 8), pady=(4, 1))
+        self.cmb_burst_btn = _make_option_menu(f, values=MOUSE_BTN_LABELS, width=160)
+        self.cmb_burst_btn.grid(row=4, column=0, sticky="ew", padx=(8, 4), pady=(0, 4))
+        ctk.CTkButton(
+            f,
+            text="⚡ Bắn thử",
+            height=CTRL_HEIGHT,
+            corner_radius=8,
+            fg_color=ACCENT_AMBER,
+            hover_color=ACCENT_AMBER_HOVER,
+            text_color=BG_MAIN,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=self._fire_burst_now,
+        ).grid(row=4, column=1, sticky="ew", padx=(4, 8), pady=(0, 4))
 
-        ctk.CTkLabel(grid, text="Độ trễ giữa các click (ms)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=1, column=0, sticky="w", padx=12, pady=6
-        )
-        self.ent_burst_delay = _make_entry(grid, width=210)
-        self.ent_burst_delay.grid(row=1, column=1, sticky="e", padx=12, pady=6)
+        # Row 3: Click Type | Fixed Pos toggle + X, Y + Pick
+        _make_field_label(f, "Loại Click").grid(row=5, column=0, sticky="w", padx=(8, 4), pady=(4, 1))
+        _make_field_label(f, "Vị trí bắn").grid(row=5, column=1, sticky="w", padx=(4, 8), pady=(4, 1))
+        self.cmb_burst_action = _make_option_menu(f, values=BURST_ACTION_LABELS, width=160)
+        self.cmb_burst_action.grid(row=6, column=0, sticky="ew", padx=(8, 4), pady=(0, 6))
 
-        ctk.CTkLabel(grid, text="Kiểu kích hoạt (Trigger)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=2, column=0, sticky="w", padx=12, pady=6
-        )
-        self.cmb_burst_trigger = _make_option_menu(
-            grid,
-            values=[
-                "Press & Burst (Bấm 1 lần -> xả N)",
-                "Hold to Auto (Giữ chạy, thả dừng)",
-            ],
-            width=210,
-        )
-        self.cmb_burst_trigger.grid(row=2, column=1, sticky="e", padx=12, pady=6)
-
-        ctk.CTkLabel(grid, text="Nút chuột", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=3, column=0, sticky="w", padx=12, pady=6
-        )
-        self.cmb_burst_btn = _make_option_menu(grid, values=[b.value for b in MouseButton], width=210)
-        self.cmb_burst_btn.grid(row=3, column=1, sticky="e", padx=12, pady=6)
-
-        ctk.CTkLabel(grid, text="Loại Click", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=4, column=0, sticky="w", padx=12, pady=(6, 10)
-        )
-        self.cmb_burst_action = _make_option_menu(
-            grid,
-            values=[ActionType.SINGLE_CLICK.value, ActionType.DOUBLE_CLICK.value],
-            width=210,
-        )
-        self.cmb_burst_action.grid(row=4, column=1, sticky="e", padx=12, pady=(6, 10))
-
-        pos_row = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=CARD_RADIUS)
-        pos_row.pack(fill="x", padx=12, pady=6)
         self.chk_burst_fixed = ctk.CTkCheckBox(
-            pos_row,
+            f,
             text="Cố định tọa độ",
+            checkbox_width=16,
+            checkbox_height=16,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             border_color=BORDER_INPUT,
             text_color=TEXT_PRIMARY,
-            font=lbl_font,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
         )
-        self.chk_burst_fixed.pack(side="left", padx=12, pady=9)
+        self.chk_burst_fixed.grid(row=6, column=1, sticky="w", padx=(4, 8), pady=(0, 6))
 
+        # Row 4: Compact X, Y, Pick strip
+        pos_strip = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
+        pos_strip.grid(row=7, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 6))
+        ctk.CTkLabel(
+            pos_strip,
+            text="Tọa độ Burst:",
+            text_color=TEXT_SECONDARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+        ).pack(side="left", padx=(8, 6), pady=5)
+        self.ent_burst_x = _make_entry(pos_strip, width=66, placeholder_text="X")
+        self.ent_burst_x.pack(side="left", padx=2, pady=4)
+        self.ent_burst_y = _make_entry(pos_strip, width=66, placeholder_text="Y")
+        self.ent_burst_y.pack(side="left", padx=2, pady=4)
         ctk.CTkButton(
-            pos_row,
+            pos_strip,
             text="🎯 Pick",
-            width=74,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            width=64,
+            height=CTRL_HEIGHT,
+            corner_radius=8,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._pick_burst_location,
-        ).pack(side="right", padx=(4, 12), pady=8)
-        self.ent_burst_y = _make_entry(pos_row, width=68, placeholder_text="Y")
-        self.ent_burst_y.pack(side="right", padx=4, pady=8)
-        self.ent_burst_x = _make_entry(pos_row, width=68, placeholder_text="X")
-        self.ent_burst_x.pack(side="right", padx=4, pady=8)
+        ).pack(side="right", padx=(4, 6), pady=4)
 
-        ctk.CTkButton(
-            f,
-            text="⚡ BẮN BURST NGAY BÂY GIỜ",
-            height=40,
-            corner_radius=CARD_RADIUS,
-            fg_color=ACCENT_AMBER,
-            hover_color=ACCENT_AMBER_HOVER,
-            text_color=BG_MAIN,
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-            command=self._fire_burst_now,
-        ).pack(fill="x", padx=12, pady=(8, 6))
-
-        # Live Burst Progress Bar
+        # Row 5: Live Burst Progress Bar
         prog_row = ctk.CTkFrame(f, fg_color="transparent")
-        prog_row.pack(fill="x", padx=12, pady=(2, 6))
+        prog_row.grid(row=8, column=0, columnspan=2, sticky="ew", padx=8, pady=(2, 6))
         self.burst_progress = ctk.CTkProgressBar(
             prog_row,
-            height=10,
-            corner_radius=6,
+            height=8,
+            corner_radius=5,
             fg_color=BG_INPUT,
             progress_color=ACCENT_AMBER,
         )
@@ -886,7 +847,7 @@ class AutoClickerApp(ctk.CTk):
         self.lbl_burst_progress = ctk.CTkLabel(
             prog_row,
             text="0 / 0",
-            width=66,
+            width=62,
             anchor="e",
             text_color=TEXT_MUTED,
             font=ctk.CTkFont(family="Consolas", size=11, weight="bold"),
@@ -895,115 +856,102 @@ class AutoClickerApp(ctk.CTk):
 
     def _build_single_tab(self) -> None:
         f = self.tab_single
-        lbl_font = ctk.CTkFont(family="Segoe UI", size=12)
+        f.grid_columnconfigure(0, weight=1, uniform="scol")
+        f.grid_columnconfigure(1, weight=1, uniform="scol")
 
-        grid = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=CARD_RADIUS)
-        grid.pack(fill="x", padx=12, pady=(10, 8))
-        grid.grid_columnconfigure(0, weight=1)
-        grid.grid_columnconfigure(1, weight=0)
+        # Row 1: Interval (ms) | Long Press Hold (ms)
+        _make_field_label(f, "Khoảng nghỉ (ms)").grid(row=0, column=0, sticky="w", padx=(8, 4), pady=(10, 2))
+        _make_field_label(f, "Giữ Long Press (ms)").grid(row=0, column=1, sticky="w", padx=(4, 8), pady=(10, 2))
+        self.ent_single_interval = _make_entry(f, width=160, placeholder_text="50")
+        self.ent_single_interval.grid(row=1, column=0, sticky="ew", padx=(8, 4), pady=(0, 8))
+        self.ent_single_hold = _make_entry(f, width=160, placeholder_text="200")
+        self.ent_single_hold.grid(row=1, column=1, sticky="ew", padx=(4, 8), pady=(0, 8))
 
-        ctk.CTkLabel(grid, text="Khoảng nghỉ (ms)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=0, column=0, sticky="w", padx=12, pady=(12, 7)
-        )
-        self.ent_single_interval = _make_entry(grid, width=210)
-        self.ent_single_interval.grid(row=0, column=1, sticky="e", padx=12, pady=(12, 7))
+        # Row 2: Mouse Button (VI) | Action Type (VI)
+        _make_field_label(f, "Nút chuột").grid(row=2, column=0, sticky="w", padx=(8, 4), pady=(2, 2))
+        _make_field_label(f, "Thao tác").grid(row=2, column=1, sticky="w", padx=(4, 8), pady=(2, 2))
+        self.cmb_single_btn = _make_option_menu(f, values=MOUSE_BTN_LABELS, width=160)
+        self.cmb_single_btn.grid(row=3, column=0, sticky="ew", padx=(8, 4), pady=(0, 10))
+        self.cmb_single_action = _make_option_menu(f, values=SINGLE_ACTION_LABELS, width=160)
+        self.cmb_single_action.grid(row=3, column=1, sticky="ew", padx=(4, 8), pady=(0, 10))
 
-        ctk.CTkLabel(grid, text="Nút chuột", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=1, column=0, sticky="w", padx=12, pady=7
-        )
-        self.cmb_single_btn = _make_option_menu(grid, values=[b.value for b in MouseButton], width=210)
-        self.cmb_single_btn.grid(row=1, column=1, sticky="e", padx=12, pady=7)
-
-        ctk.CTkLabel(grid, text="Thao tác", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=2, column=0, sticky="w", padx=12, pady=7
-        )
-        self.cmb_single_action = _make_option_menu(
-            grid,
-            values=[
-                ActionType.SINGLE_CLICK.value,
-                ActionType.DOUBLE_CLICK.value,
-                ActionType.LONG_PRESS.value,
-            ],
-            width=210,
-        )
-        self.cmb_single_action.grid(row=2, column=1, sticky="e", padx=12, pady=7)
-
-        ctk.CTkLabel(grid, text="Giữ Long Press (ms)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=3, column=0, sticky="w", padx=12, pady=(7, 12)
-        )
-        self.ent_single_hold = _make_entry(grid, width=210)
-        self.ent_single_hold.grid(row=3, column=1, sticky="e", padx=12, pady=(7, 12))
+        # Row 3: Position (Con trỏ / Tọa độ X, Y + Pick) on 1 single row
+        _make_field_label(f, "Vị trí Click").grid(row=4, column=0, columnspan=2, sticky="w", padx=8, pady=(2, 2))
+        pos_row = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
+        pos_row.grid(row=5, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
 
         self.var_single_pos = tk.StringVar(value="current")
-        pos_frame = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=CARD_RADIUS)
-        pos_frame.pack(fill="x", padx=12, pady=6)
-
         ctk.CTkRadioButton(
-            pos_frame,
-            text="Tại vị trí con trỏ hiện tại",
+            pos_row,
+            text="Con trỏ",
             variable=self.var_single_pos,
             value="current",
+            radiobutton_width=15,
+            radiobutton_height=15,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             border_color=BORDER_INPUT,
             text_color=TEXT_PRIMARY,
-            font=lbl_font,
-        ).pack(anchor="w", padx=12, pady=(12, 8))
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            width=72,
+        ).pack(side="left", padx=(8, 4), pady=7)
 
-        fixed_row = ctk.CTkFrame(pos_frame, fg_color="transparent")
-        fixed_row.pack(fill="x", padx=12, pady=(0, 12))
         ctk.CTkRadioButton(
-            fixed_row,
-            text="Tọa độ cố định",
+            pos_row,
+            text="Tọa độ",
             variable=self.var_single_pos,
             value="fixed",
+            radiobutton_width=15,
+            radiobutton_height=15,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             border_color=BORDER_INPUT,
             text_color=TEXT_PRIMARY,
-            font=lbl_font,
-        ).pack(side="left")
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            width=70,
+        ).pack(side="left", padx=(2, 4), pady=7)
+
+        self.ent_single_x = _make_entry(pos_row, width=54, placeholder_text="X")
+        self.ent_single_x.pack(side="left", padx=2, pady=5)
+        self.ent_single_y = _make_entry(pos_row, width=54, placeholder_text="Y")
+        self.ent_single_y.pack(side="left", padx=2, pady=5)
 
         ctk.CTkButton(
-            fixed_row,
+            pos_row,
             text="🎯 Pick",
-            width=82,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            width=60,
+            height=CTRL_HEIGHT,
+            corner_radius=8,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._pick_single_location,
-        ).pack(side="right", padx=(4, 0))
-        self.ent_single_y = _make_entry(fixed_row, width=68, placeholder_text="Y")
-        self.ent_single_y.pack(side="right", padx=4)
-        self.ent_single_x = _make_entry(fixed_row, width=68, placeholder_text="X")
-        self.ent_single_x.pack(side="right", padx=4)
+        ).pack(side="right", padx=(4, 6), pady=5)
 
     def _build_multi_tab(self) -> None:
         f = self.tab_multi
         btn_bar = ctk.CTkFrame(f, fg_color="transparent")
-        btn_bar.pack(fill="x", padx=8, pady=(8, 4))
+        btn_bar.pack(fill="x", padx=6, pady=(6, 4))
 
         ctk.CTkButton(
             btn_bar,
             text="+ Thêm",
-            width=72,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            width=54,
+            height=CTRL_HEIGHT,
+            corner_radius=7,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             text_color=BG_MAIN,
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._add_target,
-        ).pack(side="left", padx=2)
+        ).pack(side="left", padx=(0, 2))
         ctk.CTkButton(
             btn_bar,
             text="🎯 Pick",
-            width=72,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            width=54,
+            height=CTRL_HEIGHT,
+            corner_radius=7,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
@@ -1012,10 +960,10 @@ class AutoClickerApp(ctk.CTk):
         ).pack(side="left", padx=2)
         self.btn_record_macro = ctk.CTkButton(
             btn_bar,
-            text="🔴 Ghi thao tác (F9)",
-            width=142,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            text="🔴 Ghi (F9)",
+            width=84,
+            height=CTRL_HEIGHT,
+            corner_radius=7,
             fg_color="#3B1219",
             hover_color=ACCENT_RED,
             border_width=1,
@@ -1024,13 +972,13 @@ class AutoClickerApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._toggle_macro_recording,
         )
-        self.btn_record_macro.pack(side="left", padx=3)
+        self.btn_record_macro.pack(side="left", padx=2)
         ctk.CTkButton(
             btn_bar,
             text="Sửa",
-            width=48,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            width=38,
+            height=CTRL_HEIGHT,
+            corner_radius=7,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=TEXT_PRIMARY,
@@ -1040,9 +988,9 @@ class AutoClickerApp(ctk.CTk):
         ctk.CTkButton(
             btn_bar,
             text="Xóa",
-            width=48,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            width=38,
+            height=CTRL_HEIGHT,
+            corner_radius=7,
             fg_color=ACCENT_RED,
             hover_color=ACCENT_RED_HOVER,
             text_color="#FFFFFF",
@@ -1052,19 +1000,19 @@ class AutoClickerApp(ctk.CTk):
         ctk.CTkButton(
             btn_bar,
             text="↓",
-            width=30,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            width=26,
+            height=CTRL_HEIGHT,
+            corner_radius=7,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             command=lambda: self._move_target(1),
-        ).pack(side="right", padx=2)
+        ).pack(side="right", padx=(2, 0))
         ctk.CTkButton(
             btn_bar,
             text="↑",
-            width=30,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            width=26,
+            height=CTRL_HEIGHT,
+            corner_radius=7,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             command=lambda: self._move_target(-1),
@@ -1075,9 +1023,9 @@ class AutoClickerApp(ctk.CTk):
             fg_color=BG_INPUT,
             border_width=1,
             border_color=BORDER_SUBTLE,
-            corner_radius=CARD_RADIUS,
+            corner_radius=8,
         )
-        list_wrap.pack(fill="both", expand=True, padx=8, pady=(4, 8))
+        list_wrap.pack(fill="both", expand=True, padx=6, pady=(0, 4))
 
         self.lst_targets = tk.Listbox(
             list_wrap,
@@ -1088,321 +1036,338 @@ class AutoClickerApp(ctk.CTk):
             highlightthickness=0,
             borderwidth=0,
             activestyle="none",
-            font=("Consolas", 10),
+            font=("Consolas", 9),
         )
-        self.lst_targets.pack(fill="both", expand=True, padx=8, pady=8)
+        self.lst_targets.pack(fill="both", expand=True, padx=6, pady=6)
         self.lst_targets.bind("<Double-Button-1>", lambda _e: self._edit_selected_target())
 
         overlay_row = ctk.CTkFrame(f, fg_color="transparent")
-        overlay_row.pack(fill="x", padx=8, pady=(0, 6))
+        overlay_row.pack(fill="x", padx=6, pady=(0, 6))
         self.sw_target_overlay = ctk.CTkSwitch(
             overlay_row,
-            text="Hiển thị tâm ngắm mờ (Click-Through Overlay)",
+            text="Hiển thị tâm ngắm mờ (Overlay)",
+            switch_width=32,
+            switch_height=16,
             progress_color=ACCENT_CYAN,
             fg_color=BTN_SURFACE,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
+            font=ctk.CTkFont(family="Segoe UI", size=11),
             command=self._sync_target_overlay,
         )
-        self.sw_target_overlay.pack(side="left", padx=4)
+        self.sw_target_overlay.pack(side="left", padx=2)
 
     def _build_pixel_tab(self) -> None:
         f = self.tab_pixel
-        lbl_font = ctk.CTkFont(family="Segoe UI", size=12)
+        f.grid_columnconfigure(0, weight=1, uniform="pcol")
+        f.grid_columnconfigure(1, weight=1, uniform="pcol")
 
-        grid = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=CARD_RADIUS)
-        grid.pack(fill="x", padx=12, pady=(10, 8))
-        grid.grid_columnconfigure(0, weight=1)
-        grid.grid_columnconfigure(1, weight=0)
+        # Row 0: Sample Coordinate + Color Swatch Strip
+        sample_row = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
+        sample_row.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(8, 6))
 
-        ctk.CTkLabel(grid, text="Tọa độ điểm quét (X, Y)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=0, column=0, sticky="w", padx=12, pady=(10, 6)
-        )
-        coord_box = ctk.CTkFrame(grid, fg_color="transparent")
-        coord_box.grid(row=0, column=1, sticky="e", padx=12, pady=(10, 6))
-        self.ent_px_x = _make_entry(coord_box, width=68, placeholder_text="X")
-        self.ent_px_x.pack(side="left", padx=(0, 4))
-        self.ent_px_y = _make_entry(coord_box, width=68, placeholder_text="Y")
-        self.ent_px_y.pack(side="left", padx=(0, 6))
+        self.ent_px_x = _make_entry(sample_row, width=54, placeholder_text="X")
+        self.ent_px_x.pack(side="left", padx=(6, 3), pady=5)
+        self.ent_px_y = _make_entry(sample_row, width=54, placeholder_text="Y")
+        self.ent_px_y.pack(side="left", padx=(0, 5), pady=5)
+
         ctk.CTkButton(
-            coord_box,
+            sample_row,
             text="🎨 Lấy mẫu",
-            width=86,
-            height=30,
-            corner_radius=CARD_RADIUS,
+            width=78,
+            height=CTRL_HEIGHT,
+            corner_radius=8,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._pick_pixel_sample,
-        ).pack(side="left")
+        ).pack(side="left", padx=2, pady=5)
 
-        ctk.CTkLabel(grid, text="Màu mục tiêu (RGB / Hex)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=1, column=0, sticky="w", padx=12, pady=6
+        self.lbl_pixel_rgb = ctk.CTkLabel(
+            sample_row,
+            text="#06B6D4",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Consolas", size=11, weight="bold"),
         )
-        color_box = ctk.CTkFrame(grid, fg_color="transparent")
-        color_box.grid(row=1, column=1, sticky="e", padx=12, pady=6)
+        self.lbl_pixel_rgb.pack(side="right", padx=(4, 8))
         self.pixel_swatch = ctk.CTkFrame(
-            color_box,
-            width=28,
-            height=28,
-            corner_radius=8,
+            sample_row,
+            width=22,
+            height=22,
+            corner_radius=6,
             fg_color=ACCENT_CYAN,
             border_width=1,
             border_color=TEXT_PRIMARY,
         )
-        self.pixel_swatch.pack(side="left", padx=(0, 8))
-        self.lbl_pixel_rgb = ctk.CTkLabel(
-            color_box,
-            text="#06B6D4 (6, 182, 212)",
-            text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Consolas", size=12, weight="bold"),
-        )
-        self.lbl_pixel_rgb.pack(side="left")
+        self.pixel_swatch.pack(side="right", padx=2, pady=6)
 
-        ctk.CTkLabel(grid, text="Chế độ kích hoạt", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=2, column=0, sticky="w", padx=12, pady=6
-        )
+        # Row 1: Trigger Mode | Tolerance
+        _make_field_label(f, "Chế độ kích hoạt").grid(row=1, column=0, sticky="w", padx=(8, 4), pady=(2, 2))
+        _make_field_label(f, "Sai số màu (±RGB)").grid(row=1, column=1, sticky="w", padx=(4, 8), pady=(2, 2))
         self.cmb_px_mode = _make_option_menu(
-            grid,
-            values=[
-                "Khớp màu mẫu (±RGB)",
-                "Màu tại điểm đó thay đổi",
-            ],
-            width=210,
+            f,
+            values=["Khớp màu mẫu (±RGB)", "Màu tại điểm thay đổi"],
+            width=160,
         )
-        self.cmb_px_mode.grid(row=2, column=1, sticky="e", padx=12, pady=6)
+        self.cmb_px_mode.grid(row=2, column=0, sticky="ew", padx=(8, 4), pady=(0, 8))
+        self.ent_px_tol = _make_entry(f, width=160, placeholder_text="15")
+        self.ent_px_tol.grid(row=2, column=1, sticky="ew", padx=(4, 8), pady=(0, 8))
 
-        ctk.CTkLabel(grid, text="Sai số màu (±RGB, mặc định 15)", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=3, column=0, sticky="w", padx=12, pady=6
-        )
-        self.ent_px_tol = _make_entry(grid, width=210)
-        self.ent_px_tol.grid(row=3, column=1, sticky="e", padx=12, pady=6)
-
-        ctk.CTkLabel(grid, text="Hành động khi kích hoạt", text_color=TEXT_SECONDARY, font=lbl_font).grid(
-            row=4, column=0, sticky="w", padx=12, pady=(6, 10)
-        )
+        # Row 2: Action | Toggle Scan Button
+        _make_field_label(f, "Hành động khi khớp").grid(row=3, column=0, sticky="w", padx=(8, 4), pady=(2, 2))
+        _make_field_label(f, "Điều khiển quét").grid(row=3, column=1, sticky="w", padx=(4, 8), pady=(2, 2))
         self.cmb_px_action = _make_option_menu(
-            grid,
-            values=["Bắn Burst Click", "Click 1 lần tại điểm quét"],
-            width=210,
+            f,
+            values=["Bắn Burst Click", "Click tại điểm quét"],
+            width=160,
         )
-        self.cmb_px_action.grid(row=4, column=1, sticky="e", padx=12, pady=(6, 10))
-
+        self.cmb_px_action.grid(row=4, column=0, sticky="ew", padx=(8, 4), pady=(0, 8))
         self.btn_pixel_trigger = ctk.CTkButton(
             f,
-            text="🎨 BẮT ĐẦU QUÉT MÀU ĐIỂM ẢNH",
-            height=42,
-            corner_radius=CARD_RADIUS,
+            text="🎨 Quét màu ngay",
+            height=CTRL_HEIGHT,
+            corner_radius=8,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             text_color=BG_MAIN,
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self._toggle_pixel_trigger,
         )
-        self.btn_pixel_trigger.pack(fill="x", padx=12, pady=(8, 6))
+        self.btn_pixel_trigger.grid(row=4, column=1, sticky="ew", padx=(4, 8), pady=(0, 8))
 
         ctk.CTkLabel(
             f,
-            text="Sử dụng công nghệ chụp siêu tốc 1x1 pixel (mss) trên luồng riêng — không gây giật game.",
+            text="Quét 1×1 pixel tốc độ cao (mss) trên luồng riêng — không gây tụt FPS game.",
             text_color=TEXT_MUTED,
             font=ctk.CTkFont(family="Segoe UI", size=11),
-        ).pack(anchor="w", padx=14, pady=(2, 6))
+            wraplength=370,
+            justify="left",
+        ).grid(row=5, column=0, columnspan=2, sticky="w", padx=8, pady=(2, 6))
 
     def _build_settings_tab(self) -> None:
         f = ctk.CTkScrollableFrame(self.tab_settings, fg_color="transparent")
         f.pack(fill="both", expand=True, padx=2, pady=2)
-        lbl_font = ctk.CTkFont(family="Segoe UI", size=12)
+        f.grid_columnconfigure(0, weight=1, uniform="setcol")
+        f.grid_columnconfigure(1, weight=1, uniform="setcol")
 
-        # Countdown Card (0 - 60s)
-        cd_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=CARD_RADIUS)
-        cd_box.pack(fill="x", padx=8, pady=6)
-        cd_row = ctk.CTkFrame(cd_box, fg_color="transparent")
-        cd_row.pack(fill="x", padx=12, pady=10)
+        # Card 1: Countdown + Stop Condition
+        stop_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
+        stop_box.grid(row=0, column=0, columnspan=2, sticky="ew", padx=4, pady=(4, 5))
+        stop_box.grid_columnconfigure(0, weight=1)
+        stop_box.grid_columnconfigure(1, weight=1)
+
+        cd_row = ctk.CTkFrame(stop_box, fg_color="transparent")
+        cd_row.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(6, 4))
         ctk.CTkLabel(
             cd_row,
-            text="⏳ Đếm ngược trước khi chạy (0–60 giây)",
+            text="⏳ Đếm ngược (0–60s)",
             text_color=ACCENT_AMBER,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
         ).pack(side="left")
-        self.ent_countdown = _make_entry(cd_row, width=90, placeholder_text="0")
+        self.ent_countdown = _make_entry(cd_row, width=64, placeholder_text="0")
         self.ent_countdown.pack(side="right")
 
-        # Stop Condition Card
-        stop_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=CARD_RADIUS)
-        stop_box.pack(fill="x", padx=8, pady=6)
-        ctk.CTkLabel(
-            stop_box,
-            text="Điều kiện dừng (Single / Multi / Quét màu)",
-            text_color=ACCENT_CYAN,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-        ).pack(anchor="w", padx=12, pady=(10, 6))
-
         self.var_stop_mode = tk.StringVar(value=StopConditionType.INFINITE.value)
+        r_font = ctk.CTkFont(family="Segoe UI", size=11)
+
         ctk.CTkRadioButton(
             stop_box,
-            text="Chạy vô hạn cho đến khi tắt",
+            text="Chạy vô hạn",
             variable=self.var_stop_mode,
             value=StopConditionType.INFINITE.value,
+            radiobutton_width=14,
+            radiobutton_height=14,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             border_color=BORDER_INPUT,
             text_color=TEXT_PRIMARY,
-            font=lbl_font,
-        ).pack(anchor="w", padx=12, pady=5)
+            font=r_font,
+        ).grid(row=1, column=0, sticky="w", padx=8, pady=3)
 
         cyc_row = ctk.CTkFrame(stop_box, fg_color="transparent")
-        cyc_row.pack(fill="x", padx=12, pady=5)
+        cyc_row.grid(row=1, column=1, sticky="ew", padx=(2, 8), pady=3)
         ctk.CTkRadioButton(
             cyc_row,
-            text="Dừng sau số chu kỳ",
+            text="Chu kỳ",
             variable=self.var_stop_mode,
             value=StopConditionType.CYCLES.value,
+            radiobutton_width=14,
+            radiobutton_height=14,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             border_color=BORDER_INPUT,
             text_color=TEXT_PRIMARY,
-            font=lbl_font,
+            font=r_font,
+            width=66,
         ).pack(side="left")
-        self.ent_stop_cycles = _make_entry(cyc_row, width=100)
+        self.ent_stop_cycles = _make_entry(cyc_row, width=62)
         self.ent_stop_cycles.pack(side="right")
 
-        clicks_row = ctk.CTkFrame(stop_box, fg_color="transparent")
-        clicks_row.pack(fill="x", padx=12, pady=5)
+        clk_row = ctk.CTkFrame(stop_box, fg_color="transparent")
+        clk_row.grid(row=2, column=0, sticky="ew", padx=(8, 4), pady=(3, 6))
         ctk.CTkRadioButton(
-            clicks_row,
-            text="Dừng sau tổng lượt click (Max Clicks)",
+            clk_row,
+            text="Clicks",
             variable=self.var_stop_mode,
             value=StopConditionType.MAX_CLICKS.value,
+            radiobutton_width=14,
+            radiobutton_height=14,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             border_color=BORDER_INPUT,
             text_color=TEXT_PRIMARY,
-            font=lbl_font,
+            font=r_font,
+            width=62,
         ).pack(side="left")
-        self.ent_stop_clicks = _make_entry(clicks_row, width=100)
+        self.ent_stop_clicks = _make_entry(clk_row, width=62)
         self.ent_stop_clicks.pack(side="right")
 
         dur_row = ctk.CTkFrame(stop_box, fg_color="transparent")
-        dur_row.pack(fill="x", padx=12, pady=(5, 12))
+        dur_row.grid(row=2, column=1, sticky="ew", padx=(2, 8), pady=(3, 6))
         ctk.CTkRadioButton(
             dur_row,
-            text="Dừng sau (phút / giây)",
+            text="Ph/G",
             variable=self.var_stop_mode,
             value=StopConditionType.DURATION.value,
+            radiobutton_width=14,
+            radiobutton_height=14,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             border_color=BORDER_INPUT,
             text_color=TEXT_PRIMARY,
-            font=lbl_font,
+            font=r_font,
+            width=54,
         ).pack(side="left")
-        self.ent_stop_sec = _make_entry(dur_row, width=64, placeholder_text="Giây")
-        self.ent_stop_sec.pack(side="right", padx=(6, 0))
-        self.ent_stop_min = _make_entry(dur_row, width=64, placeholder_text="Phút")
+        self.ent_stop_sec = _make_entry(dur_row, width=42, placeholder_text="G")
+        self.ent_stop_sec.pack(side="right", padx=(2, 0))
+        self.ent_stop_min = _make_entry(dur_row, width=42, placeholder_text="Ph")
         self.ent_stop_min.pack(side="right")
 
-        # Window Lock Card
-        lock_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=CARD_RADIUS)
-        lock_box.pack(fill="x", padx=8, pady=6)
-        self.sw_window_lock = ctk.CTkSwitch(
-            lock_box,
-            text="Khóa cửa sổ đích (Tự tạm dừng khi Alt+Tab)",
+        # Card 2: Anti-Detection (2-column jitter)
+        anti_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
+        anti_box.grid(row=1, column=0, columnspan=2, sticky="ew", padx=4, pady=(0, 5))
+        anti_box.grid_columnconfigure(0, weight=1, uniform="anti")
+        anti_box.grid_columnconfigure(1, weight=1, uniform="anti")
+
+        self.sw_anti = ctk.CTkSwitch(
+            anti_box,
+            text="Anti-Detection (Ngẫu nhiên hóa)",
+            switch_width=32,
+            switch_height=16,
             progress_color=ACCENT_CYAN,
             fg_color=BTN_SURFACE,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
         )
-        self.sw_window_lock.pack(anchor="w", padx=12, pady=(10, 6))
+        self.sw_anti.grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=(6, 4))
+
+        _make_field_label(anti_box, "Lệch thời gian (±ms)").grid(row=1, column=0, sticky="w", padx=(8, 4))
+        _make_field_label(anti_box, "Lệch tọa độ (±px)").grid(row=1, column=1, sticky="w", padx=(4, 8))
+        self.ent_jitter_ms = _make_entry(anti_box, width=120)
+        self.ent_jitter_ms.grid(row=2, column=0, sticky="ew", padx=(8, 4), pady=(1, 6))
+        self.ent_jitter_px = _make_entry(anti_box, width=120)
+        self.ent_jitter_px.grid(row=2, column=1, sticky="ew", padx=(4, 8), pady=(1, 6))
+
+        # Card 3: Window Lock
+        lock_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
+        lock_box.grid(row=2, column=0, columnspan=2, sticky="ew", padx=4, pady=(0, 5))
+        self.sw_window_lock = ctk.CTkSwitch(
+            lock_box,
+            text="Khóa cửa sổ đích (Tự dừng khi Alt+Tab)",
+            switch_width=32,
+            switch_height=16,
+            progress_color=ACCENT_CYAN,
+            fg_color=BTN_SURFACE,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+        )
+        self.sw_window_lock.pack(anchor="w", padx=8, pady=(6, 4))
 
         lock_row = ctk.CTkFrame(lock_box, fg_color="transparent")
-        lock_row.pack(fill="x", padx=12, pady=(2, 12))
-        ctk.CTkLabel(lock_row, text="Cửa sổ:", text_color=TEXT_SECONDARY, font=lbl_font).pack(
-            side="left", padx=(0, 8)
-        )
+        lock_row.pack(fill="x", padx=8, pady=(0, 6))
         self.cmb_window_title = ctk.CTkComboBox(
             lock_row,
             values=[""],
-            width=260,
-            height=32,
-            corner_radius=CARD_RADIUS,
+            height=CTRL_HEIGHT,
+            corner_radius=8,
             fg_color=BG_CARD,
             border_color=BORDER_INPUT,
             button_color=BTN_SURFACE,
             button_hover_color=BTN_SURFACE_HOVER,
             dropdown_fg_color=BG_CARD,
             text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
         )
-        self.cmb_window_title.pack(side="left", fill="x", expand=True, padx=4)
+        self.cmb_window_title.pack(side="left", fill="x", expand=True, padx=(0, 4))
         ctk.CTkButton(
             lock_row,
             text="🔄",
-            width=36,
-            height=32,
-            corner_radius=CARD_RADIUS,
+            width=30,
+            height=CTRL_HEIGHT,
+            corner_radius=8,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             command=self._refresh_window_list,
-        ).pack(side="left", padx=(4, 0))
+        ).pack(side="right")
 
-        # Anti-Detection Card
-        anti_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=CARD_RADIUS)
-        anti_box.pack(fill="x", padx=8, pady=6)
-        self.sw_anti = ctk.CTkSwitch(
-            anti_box,
-            text="Anti-Detection (Ngẫu nhiên hóa)",
-            progress_color=ACCENT_CYAN,
-            fg_color=BTN_SURFACE,
-            text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-        )
-        self.sw_anti.pack(anchor="w", padx=12, pady=(10, 6))
-
-        anti_row = ctk.CTkFrame(anti_box, fg_color="transparent")
-        anti_row.pack(fill="x", padx=12, pady=(2, 12))
-        ctk.CTkLabel(anti_row, text="Lệch thời gian (±ms)", text_color=TEXT_SECONDARY, font=lbl_font).pack(
-            side="left"
-        )
-        self.ent_jitter_ms = _make_entry(anti_row, width=72)
-        self.ent_jitter_ms.pack(side="left", padx=(8, 16))
-        self.ent_jitter_px = _make_entry(anti_row, width=72)
-        self.ent_jitter_px.pack(side="right")
-        ctk.CTkLabel(anti_row, text="Tọa độ (±px)", text_color=TEXT_SECONDARY, font=lbl_font).pack(
-            side="right", padx=(0, 8)
-        )
-
-        # Preset Save / Load Card
-        preset_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=CARD_RADIUS)
-        preset_box.pack(fill="x", padx=8, pady=6)
-        ctk.CTkLabel(
-            preset_box,
-            text="Kịch bản Preset (JSON)",
-            text_color=ACCENT_CYAN,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-        ).pack(anchor="w", padx=12, pady=(10, 6))
-        p_row = ctk.CTkFrame(preset_box, fg_color="transparent")
-        p_row.pack(fill="x", padx=12, pady=(2, 12))
+        # Card 4: Profile & Preset Quick Actions (2-column grid)
         ctk.CTkButton(
-            p_row,
-            text="💾 Lưu Preset JSON",
-            height=34,
-            corner_radius=CARD_RADIUS,
+            f,
+            text="💾 Lưu Profile",
+            height=CTRL_HEIGHT,
+            corner_radius=8,
+            fg_color=BTN_SURFACE,
+            hover_color=BTN_SURFACE_HOVER,
+            text_color=ACCENT_GREEN,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=self._save_current_profile,
+        ).grid(row=3, column=0, sticky="ew", padx=(4, 3), pady=(0, 4))
+        ctk.CTkButton(
+            f,
+            text="✏ Đổi tên Profile",
+            height=CTRL_HEIGHT,
+            corner_radius=8,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=self._rename_current_profile,
+        ).grid(row=3, column=1, sticky="ew", padx=(3, 4), pady=(0, 4))
+
+        ctk.CTkButton(
+            f,
+            text="💾 Xuất Preset JSON",
+            height=CTRL_HEIGHT,
+            corner_radius=8,
+            fg_color=BTN_SURFACE,
+            hover_color=BTN_SURFACE_HOVER,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._save_preset,
-        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        ).grid(row=4, column=0, sticky="ew", padx=(4, 3), pady=(0, 4))
         ctk.CTkButton(
-            p_row,
-            text="📂 Tải Preset JSON",
-            height=34,
-            corner_radius=CARD_RADIUS,
+            f,
+            text="📂 Nhập Preset JSON",
+            height=CTRL_HEIGHT,
+            corner_radius=8,
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._load_preset,
-        ).pack(side="left", expand=True, fill="x", padx=(6, 0))
+        ).grid(row=4, column=1, sticky="ew", padx=(3, 4), pady=(0, 4))
+
+    # ------------------------------------------------------------ Tab Switching
+    def _show_tab(self, name: str) -> None:
+        if name not in self._tab_frames:
+            return
+        self._active_tab = name
+        self.seg_tabs.set(name)
+        self._tab_frames[name].tkraise()
+        self._sync_target_overlay()
+
+    def _on_tab_changed(self, value: str) -> None:
+        self._show_tab(value)
 
     # ------------------------------------------------------------ Config Sync
     def _set_burst_count(self, val: int) -> None:
@@ -1410,12 +1375,11 @@ class AutoClickerApp(ctk.CTk):
         self.ent_burst_count.insert(0, str(val))
 
     def _current_tab_mode(self) -> str:
-        tab = self.tabs.get()
-        if tab == "Burst Click":
+        if self._active_tab == TAB_BURST:
             return ClickMode.BURST.value
-        if tab == "Single":
+        if self._active_tab == TAB_SINGLE:
             return ClickMode.SINGLE.value
-        if tab == "Multi-Target":
+        if self._active_tab == TAB_MULTI:
             return ClickMode.MULTI.value
         return self.config_data.active_mode
 
@@ -1424,28 +1388,26 @@ class AutoClickerApp(ctk.CTk):
         cfg.active_mode = self._current_tab_mode()
         cfg.hotkey = self._hotkey_value
         cfg.burst_hotkey = self._burst_hotkey_value
-        cfg.always_on_top = bool(self.sw_topmost.get())
+        cfg.always_on_top = self._topmost_on
         cfg.show_target_overlay = bool(self.sw_target_overlay.get())
         cfg.countdown_seconds = int(self.ent_countdown.get() or 0)
 
         # Burst
         cfg.burst.count = int(self.ent_burst_count.get() or 50)
         cfg.burst.delay_ms = int(self.ent_burst_delay.get() or 0)
-        cfg.burst.trigger_mode = (
-            BurstTriggerMode.HOLD_TO_AUTO.value
-            if "Hold" in self.cmb_burst_trigger.get()
-            else BurstTriggerMode.PRESS_AND_BURST.value
+        cfg.burst.trigger_mode = VI_TO_BURST_TRIGGER.get(
+            self.cmb_burst_trigger.get(), BurstTriggerMode.PRESS_AND_BURST.value
         )
-        cfg.burst.button = self.cmb_burst_btn.get()
-        cfg.burst.action = self.cmb_burst_action.get()
+        cfg.burst.button = VI_TO_MOUSE_BTN.get(self.cmb_burst_btn.get(), MouseButton.LEFT.value)
+        cfg.burst.action = VI_TO_ACTION.get(self.cmb_burst_action.get(), ActionType.SINGLE_CLICK.value)
         cfg.burst.use_fixed_pos = bool(self.chk_burst_fixed.get())
         cfg.burst.fixed_x = int(self.ent_burst_x.get() or 0)
         cfg.burst.fixed_y = int(self.ent_burst_y.get() or 0)
 
         # Single
         cfg.single.interval_ms = int(self.ent_single_interval.get() or 50)
-        cfg.single.button = self.cmb_single_btn.get()
-        cfg.single.action = self.cmb_single_action.get()
+        cfg.single.button = VI_TO_MOUSE_BTN.get(self.cmb_single_btn.get(), MouseButton.LEFT.value)
+        cfg.single.action = VI_TO_ACTION.get(self.cmb_single_action.get(), ActionType.SINGLE_CLICK.value)
         cfg.single.hold_ms = int(self.ent_single_hold.get() or 200)
         cfg.single.use_current_pos = self.var_single_pos.get() == "current"
         cfg.single.x = int(self.ent_single_x.get() or 0)
@@ -1460,9 +1422,7 @@ class AutoClickerApp(ctk.CTk):
             if "thay đổi" in self.cmb_px_mode.get()
             else PixelTriggerMode.MATCH_COLOR.value
         )
-        cfg.pixel_trigger.action_mode = (
-            "burst" if "Burst" in self.cmb_px_action.get() else "click"
-        )
+        cfg.pixel_trigger.action_mode = "burst" if "Burst" in self.cmb_px_action.get() else "click"
 
         # Stop Condition
         cfg.stop_condition.mode = self.var_stop_mode.get()
@@ -1488,11 +1448,7 @@ class AutoClickerApp(ctk.CTk):
         self._hotkey_value = cfg.hotkey or "F6"
         self._burst_hotkey_value = cfg.burst_hotkey or ""
         self._refresh_bind_buttons()
-        if cfg.always_on_top:
-            self.sw_topmost.select()
-        else:
-            self.sw_topmost.deselect()
-        self._toggle_topmost()
+        self._set_topmost(bool(cfg.always_on_top))
 
         self._set_entry(self.ent_countdown, str(cfg.countdown_seconds))
 
@@ -1500,12 +1456,10 @@ class AutoClickerApp(ctk.CTk):
         self._set_entry(self.ent_burst_count, str(cfg.burst.count))
         self._set_entry(self.ent_burst_delay, str(cfg.burst.delay_ms))
         self.cmb_burst_trigger.set(
-            "Hold to Auto (Giữ chạy, thả dừng)"
-            if cfg.burst.trigger_mode == BurstTriggerMode.HOLD_TO_AUTO.value
-            else "Press & Burst (Bấm 1 lần -> xả N)"
+            BURST_TRIGGER_TO_VI.get(cfg.burst.trigger_mode, BURST_TRIGGER_TO_VI[BurstTriggerMode.PRESS_AND_BURST.value])
         )
-        self.cmb_burst_btn.set(cfg.burst.button)
-        self.cmb_burst_action.set(cfg.burst.action)
+        self.cmb_burst_btn.set(MOUSE_BTN_TO_VI.get(cfg.burst.button, MOUSE_BTN_TO_VI[MouseButton.LEFT.value]))
+        self.cmb_burst_action.set(ACTION_TO_VI.get(cfg.burst.action, ACTION_TO_VI[ActionType.SINGLE_CLICK.value]))
         if cfg.burst.use_fixed_pos:
             self.chk_burst_fixed.select()
         else:
@@ -1515,8 +1469,8 @@ class AutoClickerApp(ctk.CTk):
 
         # Single
         self._set_entry(self.ent_single_interval, str(cfg.single.interval_ms))
-        self.cmb_single_btn.set(cfg.single.button)
-        self.cmb_single_action.set(cfg.single.action)
+        self.cmb_single_btn.set(MOUSE_BTN_TO_VI.get(cfg.single.button, MOUSE_BTN_TO_VI[MouseButton.LEFT.value]))
+        self.cmb_single_action.set(ACTION_TO_VI.get(cfg.single.action, ACTION_TO_VI[ActionType.SINGLE_CLICK.value]))
         self._set_entry(self.ent_single_hold, str(cfg.single.hold_ms))
         self.var_single_pos.set("current" if cfg.single.use_current_pos else "fixed")
         self._set_entry(self.ent_single_x, str(cfg.single.x))
@@ -1528,13 +1482,9 @@ class AutoClickerApp(ctk.CTk):
         self._set_entry(self.ent_px_y, str(px.y))
         self._set_entry(self.ent_px_tol, str(px.tolerance))
         self.cmb_px_mode.set(
-            "Màu tại điểm đó thay đổi"
-            if px.mode == PixelTriggerMode.COLOR_CHANGED.value
-            else "Khớp màu mẫu (±RGB)"
+            "Màu tại điểm thay đổi" if px.mode == PixelTriggerMode.COLOR_CHANGED.value else "Khớp màu mẫu (±RGB)"
         )
-        self.cmb_px_action.set(
-            "Bắn Burst Click" if px.action_mode == "burst" else "Click 1 lần tại điểm quét"
-        )
+        self.cmb_px_action.set("Bắn Burst Click" if px.action_mode == "burst" else "Click tại điểm quét")
         self._update_pixel_preview(px.target_r, px.target_g, px.target_b)
 
         # Stop
@@ -1571,7 +1521,7 @@ class AutoClickerApp(ctk.CTk):
     def _update_pixel_preview(self, r: int, g: int, b: int) -> None:
         hex_code = f"#{r:02X}{g:02X}{b:02X}"
         self.pixel_swatch.configure(fg_color=hex_code)
-        self.lbl_pixel_rgb.configure(text=f"{hex_code} ({r}, {g}, {b})")
+        self.lbl_pixel_rgb.configure(text=hex_code)
 
     @staticmethod
     def _set_entry(entry: ctk.CTkEntry, text: str) -> None:
@@ -1587,12 +1537,12 @@ class AutoClickerApp(ctk.CTk):
             self.engine.stop()
         self.macro_recorder.start()
         self.btn_record_macro.configure(
-            text="⏹ Dừng ghi (F9)",
+            text="⏹ Dừng (F9)",
             fg_color=ACCENT_RED,
             text_color="#FFFFFF",
         )
         self.lbl_status.configure(
-            text="● 🔴 Đang ghi thao tác (Click / Kéo thả / Phím)... Nhấn F9 để dừng",
+            text="● 🔴 Đang ghi thao tác... (F9 để dừng)",
             text_color=ACCENT_RED,
         )
 
@@ -1600,7 +1550,7 @@ class AutoClickerApp(ctk.CTk):
         self.after(
             0,
             lambda c=count: self.lbl_status.configure(
-                text=f"● 🔴 Đang ghi... Đã ghi {c} bước (Nhấn F9 để dừng)",
+                text=f"● 🔴 Đang ghi: {c} bước (F9 dừng)",
                 text_color=ACCENT_RED,
             ),
         )
@@ -1608,16 +1558,16 @@ class AutoClickerApp(ctk.CTk):
     def _on_macro_recording_stopped(self, recorded: List[TargetPoint]) -> None:
         def _finish() -> None:
             self.btn_record_macro.configure(
-                text="🔴 Ghi thao tác (F9)",
+                text="🔴 Ghi (F9)",
                 fg_color="#3B1219",
                 text_color="#FECACA",
             )
             if recorded:
                 self.config_data.targets.extend(recorded)
                 self._refresh_target_list()
-                self.tabs.set("Multi-Target")
+                self._show_tab(TAB_MULTI)
                 self.lbl_status.configure(
-                    text=f"● Đã ghi {len(recorded)} bước vào Multi-Target!",
+                    text=f"● Đã ghi {len(recorded)} bước!",
                     text_color=ACCENT_GREEN,
                 )
             else:
@@ -1626,7 +1576,7 @@ class AutoClickerApp(ctk.CTk):
         self.after(0, _finish)
 
     def _pick_pixel_sample(self) -> None:
-        self.lbl_status.configure(text="● Click chuột trái vào điểm cần quét màu...", text_color=ACCENT_AMBER)
+        self.lbl_status.configure(text="● Click điểm cần quét màu...", text_color=ACCENT_AMBER)
 
         def _cb(x: int, y: int) -> None:
             rgb = self.pixel_scanner.grab_pixel(x, y)
@@ -1641,12 +1591,12 @@ class AutoClickerApp(ctk.CTk):
                     self.config_data.pixel_trigger.target_b = b
                     self._update_pixel_preview(r, g, b)
                     self.lbl_status.configure(
-                        text=f"● Đã lấy mẫu màu ({x}, {y}) = RGB({r},{g},{b})",
+                        text=f"● Mẫu ({x},{y}) RGB({r},{g},{b})",
                         text_color=ACCENT_CYAN,
                     )
                 else:
                     self.lbl_status.configure(
-                        text=f"● Đã chọn tọa độ ({x}, {y}) (chưa đọc được pixel)",
+                        text=f"● Đã chọn ({x},{y})",
                         text_color=ACCENT_AMBER,
                     )
 
@@ -1670,19 +1620,21 @@ class AutoClickerApp(ctk.CTk):
         self.lst_targets.delete(0, "end")
         for idx, t in enumerate(self.config_data.targets, start=1):
             tag = f" [{t.label}]" if t.label else ""
+            act_vi = ACTION_TO_VI.get(t.action, t.action)
+            btn_vi = MOUSE_BTN_TO_VI.get(t.button, t.button)
             if t.action == ActionType.SWIPE.value:
-                detail = f"({t.x},{t.y}) -> ({t.swipe_end_x},{t.swipe_end_y})"
+                detail = f"({t.x},{t.y})→({t.swipe_end_x},{t.swipe_end_y})"
             elif t.action == ActionType.KEY_PRESS.value:
                 detail = f"KEY[{t.key_name}]"
             elif t.action == ActionType.SCROLL_UP.value:
-                detail = f"({t.x},{t.y}) SCROLL ↑{t.scroll_amount}"
+                detail = f"({t.x},{t.y}) ↑{t.scroll_amount}"
             elif t.action == ActionType.SCROLL_DOWN.value:
-                detail = f"({t.x},{t.y}) SCROLL ↓{t.scroll_amount}"
+                detail = f"({t.x},{t.y}) ↓{t.scroll_amount}"
             else:
                 detail = f"({t.x},{t.y})"
             self.lst_targets.insert(
                 "end",
-                f" #{idx}{tag} {detail} | {t.action} | {t.button} | {t.delay_ms}ms | x{t.repeats}",
+                f" #{idx}{tag} {detail} | {act_vi} | {btn_vi} | {t.delay_ms}ms x{t.repeats}",
             )
         self._sync_target_overlay()
 
@@ -1690,7 +1642,7 @@ class AutoClickerApp(ctk.CTk):
         show = (
             hasattr(self, "sw_target_overlay")
             and bool(self.sw_target_overlay.get())
-            and self.tabs.get() == "Multi-Target"
+            and self._active_tab == TAB_MULTI
         )
         self.overlay_mgr.sync(
             self.config_data.targets,
@@ -1707,13 +1659,13 @@ class AutoClickerApp(ctk.CTk):
         TargetEditorDialog(self, None, _on_save, self._request_pick_location)
 
     def _pick_and_add_target(self) -> None:
-        self.lbl_status.configure(text="● Click vào bất kỳ vị trí nào trên màn hình để thêm điểm...")
+        self.lbl_status.configure(text="● Click màn hình để thêm điểm...")
 
         def _cb(x: int, y: int) -> None:
             def _finish() -> None:
                 self.config_data.targets.append(TargetPoint(x=x, y=y))
                 self._refresh_target_list()
-                self.lbl_status.configure(text=f"● Đã thêm điểm ({x}, {y})")
+                self.lbl_status.configure(text=f"● Đã thêm ({x}, {y})")
 
             self.after(0, _finish)
 
@@ -1755,28 +1707,28 @@ class AutoClickerApp(ctk.CTk):
         self.hotkeys.request_pick_location(callback)
 
     def _pick_single_location(self) -> None:
-        self.lbl_status.configure(text="● Click chuột trái vào vị trí cần lấy tọa độ...")
+        self.lbl_status.configure(text="● Click chọn tọa độ Single...")
 
         def _cb(x: int, y: int) -> None:
             def _finish() -> None:
                 self.var_single_pos.set("fixed")
                 self._set_entry(self.ent_single_x, str(x))
                 self._set_entry(self.ent_single_y, str(y))
-                self.lbl_status.configure(text=f"● Đã chọn tọa độ ({x}, {y})")
+                self.lbl_status.configure(text=f"● Đã chọn ({x}, {y})")
 
             self.after(0, _finish)
 
         self._request_pick_location(_cb)
 
     def _pick_burst_location(self) -> None:
-        self.lbl_status.configure(text="● Click chuột trái vào vị trí cần Burst...")
+        self.lbl_status.configure(text="● Click chọn tọa độ Burst...")
 
         def _cb(x: int, y: int) -> None:
             def _finish() -> None:
                 self.chk_burst_fixed.select()
                 self._set_entry(self.ent_burst_x, str(x))
                 self._set_entry(self.ent_burst_y, str(y))
-                self.lbl_status.configure(text=f"● Đã chọn tọa độ Burst ({x}, {y})")
+                self.lbl_status.configure(text=f"● Burst ({x}, {y})")
 
             self.after(0, _finish)
 
@@ -1784,13 +1736,15 @@ class AutoClickerApp(ctk.CTk):
 
     # ------------------------------------------------------------ Engine & Hotkeys
     def _refresh_bind_buttons(self) -> None:
+        hk_main = format_binding_label(self._hotkey_value)
+        hk_burst = format_binding_label(self._burst_hotkey_value) if self._burst_hotkey_value else "—"
         self.btn_hotkey.configure(
-            text=f"[ {format_binding_label(self._hotkey_value)} ]",
+            text=f"Auto: [ {hk_main} ]",
             fg_color=self._bind_default_color,
             text_color=ACCENT_CYAN,
         )
         self.btn_burst_hotkey.configure(
-            text=f"[ {format_binding_label(self._burst_hotkey_value)} ]",
+            text=f"Burst: [ {hk_burst} ]",
             fg_color=self._bind_default_color,
             text_color=ACCENT_AMBER,
         )
@@ -1832,10 +1786,10 @@ class AutoClickerApp(ctk.CTk):
         try:
             cfg = self._collect_config_from_ui()
         except ValueError:
-            self.lbl_status.configure(text="● Lỗi: thông số nhập không hợp lệ", text_color=ACCENT_RED)
+            self.lbl_status.configure(text="● Lỗi thông số nhập", text_color=ACCENT_RED)
             return
 
-        if self.tabs.get() == "🎨 Quét màu":
+        if self._active_tab == TAB_PIXEL:
             self._toggle_pixel_trigger()
             return
 
@@ -1878,7 +1832,7 @@ class AutoClickerApp(ctk.CTk):
         except ValueError:
             messagebox.showerror("Lỗi", "Thông số nhập không hợp lệ.")
             return
-        if self.tabs.get() == "🎨 Quét màu":
+        if self._active_tab == TAB_PIXEL:
             self.engine.start_pixel_trigger(cfg)
         else:
             self.engine.start(cfg)
@@ -1892,7 +1846,7 @@ class AutoClickerApp(ctk.CTk):
             self._update_start_button_label(running)
             if hasattr(self, "btn_pixel_trigger"):
                 self.btn_pixel_trigger.configure(
-                    text="■ DỪNG QUÉT MÀU" if running else "🎨 BẮT ĐẦU QUÉT MÀU ĐIỂM ẢNH",
+                    text="■ Dừng quét màu" if running else "🎨 Quét màu ngay",
                     fg_color=ACCENT_RED if running else ACCENT_CYAN,
                     hover_color=ACCENT_RED_HOVER if running else ACCENT_CYAN_HOVER,
                     text_color="#FFFFFF" if running else BG_MAIN,
@@ -1902,7 +1856,7 @@ class AutoClickerApp(ctk.CTk):
         self.after(0, _update)
 
     def _on_engine_stats(self, clicks: int, cycles: int) -> None:
-        self.after(0, lambda: self.lbl_stats.configure(text=f"Clicks: {clicks}  |  Chu kỳ: {cycles}"))
+        self.after(0, lambda: self.lbl_stats.configure(text=f"Clicks: {clicks} | Chu kỳ: {cycles}"))
 
     def _on_burst_progress(self, current: int, total: int) -> None:
         ratio = max(0.0, min(1.0, current / max(1, total)))
@@ -1918,17 +1872,16 @@ class AutoClickerApp(ctk.CTk):
 
     def _update_start_button_label(self, running: Optional[bool] = None) -> None:
         is_run = self.engine.is_running if running is None else running
-        hk = format_binding_label(self._hotkey_value)
         if is_run:
             self.btn_start_stop.configure(
-                text=f"■ DỪNG ({hk})",
+                text="■ DỪNG",
                 fg_color=ACCENT_RED,
                 hover_color=ACCENT_RED_HOVER,
                 text_color="#FFFFFF",
             )
         else:
             self.btn_start_stop.configure(
-                text=f"▶ BẮT ĐẦU ({hk})",
+                text="▶ BẮT ĐẦU",
                 fg_color=ACCENT_CYAN,
                 hover_color=ACCENT_CYAN_HOVER,
                 text_color=BG_MAIN,
@@ -1953,9 +1906,9 @@ class AutoClickerApp(ctk.CTk):
                 if info["has_update"] and (info.get("html_url") or info.get("download_url")):
                     self._pending_update = info
                     self.lbl_update_msg.configure(text=f"🎉 Có bản mới {info['tag_name']}!")
-                    self.btn_update_now.configure(state="normal", text="Mở trang tải")
+                    self.btn_update_now.configure(state="normal", text="Tải ngay")
                     if not self.update_banner.winfo_manager():
-                        self.update_banner.pack(fill="x", padx=14, pady=4, after=self.top_bar)
+                        self.update_banner.pack(fill="x", padx=8, pady=(0, 4), after=self.top_bar)
                 elif not silent:
                     messagebox.showinfo(
                         "Kiểm tra cập nhật", f"Bạn đang dùng phiên bản mới nhất (v{APP_VERSION})."
@@ -1972,7 +1925,7 @@ class AutoClickerApp(ctk.CTk):
         try:
             open_release_page(url)
             tag = self._pending_update.get("tag_name", "")
-            self.lbl_update_msg.configure(text=f"🌐 Đã mở trang tải {tag} trên trình duyệt!")
+            self.lbl_update_msg.configure(text=f"🌐 Đã mở trang tải {tag}!")
         except Exception as exc:
             messagebox.showerror("Lỗi cập nhật", f"Không thể mở trình duyệt: {exc}")
 
@@ -1989,7 +1942,7 @@ class AutoClickerApp(ctk.CTk):
             self.hotkeys.set_hotkey(self.config_data.hotkey)
             self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
             self._sync_mini_bar()
-            self.lbl_status.configure(text=f"● Đã chuyển sang profile: {name}")
+            self.lbl_status.configure(text=f"● Profile: {name}")
         except Exception as exc:
             messagebox.showerror("Lỗi Profile", str(exc))
 
@@ -2013,7 +1966,7 @@ class AutoClickerApp(ctk.CTk):
             return
         name = self.profile_mgr.get_active_name()
         self.profile_mgr.save_profile(name, cfg)
-        self.lbl_status.configure(text=f"● Đã lưu profile: {name}")
+        self.lbl_status.configure(text=f"● Đã lưu: {name}", text_color=ACCENT_GREEN)
 
     def _create_new_profile(self) -> None:
         dlg = ctk.CTkInputDialog(text="Nhập tên profile mới:", title="Tạo Profile mới")
@@ -2024,7 +1977,7 @@ class AutoClickerApp(ctk.CTk):
             cfg = self._collect_config_from_ui()
             self.profile_mgr.create_profile(name, cfg)
             self._refresh_profile_selector()
-            self.lbl_status.configure(text=f"● Đã tạo profile: {name}")
+            self.lbl_status.configure(text=f"● Đã tạo: {name}")
         except Exception as exc:
             messagebox.showerror("Lỗi Profile", str(exc))
 
@@ -2037,7 +1990,7 @@ class AutoClickerApp(ctk.CTk):
         try:
             self.profile_mgr.rename_profile(old_name, new_name)
             self._refresh_profile_selector()
-            self.lbl_status.configure(text=f"● Đã đổi tên thành: {new_name}")
+            self.lbl_status.configure(text=f"● Đã đổi tên: {new_name}")
         except Exception as exc:
             messagebox.showerror("Lỗi Profile", str(exc))
 
@@ -2050,7 +2003,7 @@ class AutoClickerApp(ctk.CTk):
             self._apply_config_to_ui()
             self.hotkeys.set_hotkey(self.config_data.hotkey)
             self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
-            self.lbl_status.configure(text=f"● Đã xóa '{cur}', đang dùng '{next_name}'")
+            self.lbl_status.configure(text=f"● Đã xóa '{cur}' → '{next_name}'")
         except Exception as exc:
             messagebox.showwarning("Profile", str(exc))
 
@@ -2059,7 +2012,7 @@ class AutoClickerApp(ctk.CTk):
         titles = getter() if getter else []
         values = [""] + titles if titles else [self.cmb_window_title.get()]
         self.cmb_window_title.configure(values=values)
-        self.lbl_status.configure(text=f"● Tìm thấy {len(titles)} cửa sổ đang mở")
+        self.lbl_status.configure(text=f"● Tìm thấy {len(titles)} cửa sổ")
 
     # ------------------------------------------------------------ Presets & Tray
     def _save_preset(self) -> None:
@@ -2075,7 +2028,7 @@ class AutoClickerApp(ctk.CTk):
         )
         if path:
             cfg.save_json(path)
-            self.lbl_status.configure(text=f"● Đã lưu preset: {path}")
+            self.lbl_status.configure(text="● Đã xuất Preset JSON")
 
     def _load_preset(self) -> None:
         path = filedialog.askopenfilename(
@@ -2089,12 +2042,20 @@ class AutoClickerApp(ctk.CTk):
             self._apply_config_to_ui()
             self.hotkeys.set_hotkey(self.config_data.hotkey)
             self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
-            self.lbl_status.configure(text=f"● Đã tải preset: {path}")
+            self.lbl_status.configure(text="● Đã nhập Preset JSON")
         except Exception as exc:
             messagebox.showerror("Lỗi tải Preset", str(exc))
 
+    def _set_topmost(self, enabled: bool) -> None:
+        self._topmost_on = enabled
+        self.attributes("-topmost", enabled)
+        if enabled:
+            self.btn_topmost.configure(fg_color=ACCENT_CYAN, hover_color=ACCENT_CYAN_HOVER, text_color=BG_MAIN)
+        else:
+            self.btn_topmost.configure(fg_color=BTN_SURFACE, hover_color=BTN_SURFACE_HOVER, text_color=TEXT_SECONDARY)
+
     def _toggle_topmost(self) -> None:
-        self.attributes("-topmost", bool(self.sw_topmost.get()))
+        self._set_topmost(not self._topmost_on)
 
     def _enter_mini_bar(self) -> None:
         if self.mini_bar is None:
@@ -2153,7 +2114,7 @@ class AutoClickerApp(ctk.CTk):
             pystray.MenuItem("Dừng AutoClick", lambda _icon, _item: self.engine.stop()),
             pystray.MenuItem("Thoát", self._quit_from_tray),
         )
-        self.tray_icon = pystray.Icon("AutoClickerPro", _load_tray_icon_image(), f"AutoClicker Pro v{APP_VERSION}", menu)
+        self.tray_icon = pystray.Icon("AutoClickerPro", _load_tray_icon_image(), f"AutoClicker v{APP_VERSION}", menu)
         self._tray_thread = threading.Thread(target=self.tray_icon.run, daemon=True)
         self._tray_thread.start()
 
@@ -2170,6 +2131,11 @@ class AutoClickerApp(ctk.CTk):
         self.after(0, self._on_close)
 
     def _on_close(self) -> None:
+        try:
+            cfg = self._collect_config_from_ui()
+            self.profile_mgr.save_profile(self.profile_mgr.get_active_name(), cfg)
+        except Exception:
+            pass
         if self.macro_recorder.is_recording:
             self.macro_recorder.stop()
         self.engine.stop()

@@ -11,7 +11,7 @@ import webbrowser
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 GITHUB_REPO = "phantridunghl-oss/AutoClick-MultiPlatform"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
