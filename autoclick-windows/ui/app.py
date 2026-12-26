@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import ctypes
+import queue
 import sys
 import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import customtkinter as ctk
 
@@ -212,6 +214,7 @@ class TargetEditorDialog(ctk.CTkToplevel):
         self.attributes("-topmost", True)
         self.grab_set()
 
+        self._parent_app = parent
         self.on_save = on_save
         self.on_pick_request = on_pick_request
         p = point or TargetPoint()
@@ -346,7 +349,7 @@ class TargetEditorDialog(ctk.CTkToplevel):
         self.withdraw()
 
         def _cb(x: int, y: int) -> None:
-            self.after(0, lambda: self._apply_picked(self.ent_x, self.ent_y, x, y))
+            self._parent_app._enqueue_ui(lambda: self._apply_picked(self.ent_x, self.ent_y, x, y))
 
         self.on_pick_request(_cb)
 
@@ -354,7 +357,7 @@ class TargetEditorDialog(ctk.CTkToplevel):
         self.withdraw()
 
         def _cb(x: int, y: int) -> None:
-            self.after(0, lambda: self._apply_picked(self.ent_sx, self.ent_sy, x, y))
+            self._parent_app._enqueue_ui(lambda: self._apply_picked(self.ent_sx, self.ent_sy, x, y))
 
         self.on_pick_request(_cb)
 
@@ -416,31 +419,45 @@ class AutoClickerApp(ctk.CTk):
         self._active_tab = TAB_BURST
         self._tab_frames: Dict[str, ctk.CTkFrame] = {}
 
+        # W1: thread-safe UI event queue polled exclusively on the main Tk thread
+        self._ui_queue: "queue.Queue[Callable[[], None]]" = queue.Queue()
+        self._ui_poll_after_id: Optional[str] = None
+        self._closing = False
+
+        # W4: thread-safe app window bounds / HWND tracking for MacroRecorder filter
+        self._window_rect_lock = threading.Lock()
+        self._app_hwnds: List[int] = []
+        self._app_bounds_fallback: List[Tuple[int, int, int, int]] = []
+
         self.engine = ClickEngine(
             pixel_scanner=self.pixel_scanner,
             on_state_change=self._on_engine_state,
             on_stats_update=self._on_engine_stats,
             on_burst_progress=self._on_burst_progress,
             on_countdown=self._on_countdown_tick,
+            on_input_blocked=self._on_input_blocked,
         )
         self.macro_recorder = MacroRecorder(
             stop_key="F9",
             on_step_recorded=self._on_macro_step_recorded,
             on_recording_stopped=self._on_macro_recording_stopped,
+            should_ignore_point=self._is_point_in_app_window,
         )
         self.hotkeys = HotkeyManager(
             hotkey=self.config_data.hotkey,
             on_trigger_press=self._on_hotkey_press,
             on_trigger_release=self._on_hotkey_release,
             burst_hotkey=self.config_data.burst_hotkey,
-            on_burst_press=lambda: self.after(0, self._fire_burst_now),
-            on_profile_hotkey=lambda idx: self.after(0, lambda i=idx: self._switch_profile_by_index(i)),
-            on_record_hotkey=lambda: self.after(0, self._toggle_macro_recording),
+            on_burst_press=lambda: self._enqueue_ui(lambda: self._fire_burst_now(from_mouse=False)),
+            on_profile_hotkey=lambda idx: self._enqueue_ui(lambda i=idx: self._switch_profile_by_index(i)),
+            on_record_hotkey=lambda: self._enqueue_ui(self._toggle_macro_recording),
         )
 
         self._build_ui()
         self._refresh_profile_selector()
         self._apply_config_to_ui()
+        self._refresh_app_window_rects()
+        self.bind("<Configure>", lambda _e: self._refresh_app_window_rects())
         self.hotkeys.start()
 
         for idx in range(3):
@@ -448,7 +465,101 @@ class AutoClickerApp(ctk.CTk):
         self.bind("<Control-s>", lambda _e: self._save_current_profile())
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._ui_poll_after_id = self.after(16, self._drain_ui_queue)
         self.after(1200, lambda: self._check_for_updates(silent=True))
+
+    def _enqueue_ui(self, fn: Callable[[], None]) -> None:
+        if self._closing:
+            return
+        try:
+            self._ui_queue.put_nowait(fn)
+        except Exception:
+            pass
+
+    def _drain_ui_queue(self) -> None:
+        self._ui_poll_after_id = None
+        if self._closing:
+            return
+        for _ in range(200):
+            try:
+                fn = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn()
+            except Exception:
+                pass
+        if not self._closing:
+            self._ui_poll_after_id = self.after(16, self._drain_ui_queue)
+
+    def _refresh_app_window_rects(self) -> None:
+        hwnds: List[int] = []
+        bounds: List[Tuple[int, int, int, int]] = []
+        windows = [self]
+        if self.mini_bar is not None:
+            windows.append(self.mini_bar)
+        for win in windows:
+            try:
+                if not win.winfo_exists():
+                    continue
+                if sys.platform == "win32":
+                    wid = win.winfo_id()
+                    hwnd = ctypes.windll.user32.GetParent(wid) or wid
+                    if hwnd:
+                        hwnds.append(int(hwnd))
+                if win.winfo_ismapped():
+                    x1 = int(win.winfo_rootx())
+                    y1 = int(win.winfo_rooty())
+                    w = int(win.winfo_width())
+                    h = int(win.winfo_height())
+                    if w > 0 and h > 0:
+                        bounds.append((x1, y1, x1 + w, y1 + h))
+            except Exception:
+                continue
+        with self._window_rect_lock:
+            self._app_hwnds = hwnds
+            self._app_bounds_fallback = bounds
+
+    def _is_point_in_app_window(self, x: int, y: int) -> bool:
+        with self._window_rect_lock:
+            hwnds = list(self._app_hwnds)
+            bounds = list(self._app_bounds_fallback)
+        if sys.platform == "win32" and hwnds:
+            try:
+                from ctypes import wintypes
+
+                user32 = ctypes.windll.user32
+                for hwnd in hwnds:
+                    if not user32.IsWindowVisible(hwnd):
+                        continue
+                    rect = wintypes.RECT()
+                    if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                        if rect.left <= x <= rect.right and rect.top <= y <= rect.bottom:
+                            return True
+                return False
+            except Exception:
+                pass
+        for x1, y1, x2, y2 in bounds:
+            if x1 <= x <= x2 and y1 <= y <= y2:
+                return True
+        return False
+
+    def _uses_current_cursor(self, cfg: AppConfig, force_burst: bool = False) -> bool:
+        if not force_burst and self._active_tab == TAB_PIXEL:
+            return False
+        mode = ClickMode.BURST.value if force_burst else cfg.active_mode
+        if mode == ClickMode.SINGLE.value:
+            return bool(cfg.single.use_current_pos)
+        if mode == ClickMode.BURST.value:
+            return not bool(cfg.burst.use_fixed_pos)
+        return False
+
+    def _with_mouse_safety_countdown(self, cfg: AppConfig, force_burst: bool = False) -> AppConfig:
+        if cfg.countdown_seconds == 0 and self._uses_current_cursor(cfg, force_burst=force_burst):
+            cloned = AppConfig.from_dict(cfg.to_dict())
+            cloned.countdown_seconds = 3
+            return cloned
+        return cfg
 
     def _apply_window_icon(self) -> None:
         ico_path = _resolve_asset_path("app_icon.ico")
@@ -1535,6 +1646,7 @@ class AutoClickerApp(ctk.CTk):
             return
         if self.engine.is_running:
             self.engine.stop()
+        self._refresh_app_window_rects()
         self.macro_recorder.start()
         self.btn_record_macro.configure(
             text="⏹ Dừng (F9)",
@@ -1547,12 +1659,11 @@ class AutoClickerApp(ctk.CTk):
         )
 
     def _on_macro_step_recorded(self, _step: TargetPoint, count: int) -> None:
-        self.after(
-            0,
+        self._enqueue_ui(
             lambda c=count: self.lbl_status.configure(
                 text=f"● 🔴 Đang ghi: {c} bước (F9 dừng)",
                 text_color=ACCENT_RED,
-            ),
+            )
         )
 
     def _on_macro_recording_stopped(self, recorded: List[TargetPoint]) -> None:
@@ -1573,7 +1684,7 @@ class AutoClickerApp(ctk.CTk):
             else:
                 self.lbl_status.configure(text="● Đã dừng ghi (0 bước)", text_color=ACCENT_CYAN)
 
-        self.after(0, _finish)
+        self._enqueue_ui(_finish)
 
     def _pick_pixel_sample(self) -> None:
         self.lbl_status.configure(text="● Click điểm cần quét màu...", text_color=ACCENT_AMBER)
@@ -1600,7 +1711,7 @@ class AutoClickerApp(ctk.CTk):
                         text_color=ACCENT_AMBER,
                     )
 
-            self.after(0, _finish)
+            self._enqueue_ui(_finish)
 
         self._request_pick_location(_cb)
 
@@ -1613,7 +1724,11 @@ class AutoClickerApp(ctk.CTk):
         except ValueError:
             messagebox.showerror("Lỗi", "Thông số quét màu không hợp lệ.")
             return
-        self.engine.start_pixel_trigger(cfg)
+        if not self.engine.start_pixel_trigger(cfg) and self.engine.has_live_worker:
+            self.lbl_status.configure(
+                text="● Đang dừng tác vụ cũ, vui lòng thử lại...",
+                text_color=ACCENT_AMBER,
+            )
 
     # ------------------------------------------------------------ Target CRUD
     def _refresh_target_list(self) -> None:
@@ -1667,7 +1782,7 @@ class AutoClickerApp(ctk.CTk):
                 self._refresh_target_list()
                 self.lbl_status.configure(text=f"● Đã thêm ({x}, {y})")
 
-            self.after(0, _finish)
+            self._enqueue_ui(_finish)
 
         self._request_pick_location(_cb)
 
@@ -1716,7 +1831,7 @@ class AutoClickerApp(ctk.CTk):
                 self._set_entry(self.ent_single_y, str(y))
                 self.lbl_status.configure(text=f"● Đã chọn ({x}, {y})")
 
-            self.after(0, _finish)
+            self._enqueue_ui(_finish)
 
         self._request_pick_location(_cb)
 
@@ -1730,7 +1845,7 @@ class AutoClickerApp(ctk.CTk):
                 self._set_entry(self.ent_burst_y, str(y))
                 self.lbl_status.configure(text=f"● Burst ({x}, {y})")
 
-            self.after(0, _finish)
+            self._enqueue_ui(_finish)
 
         self._request_pick_location(_cb)
 
@@ -1756,7 +1871,7 @@ class AutoClickerApp(ctk.CTk):
         self._binding_target = target
         btn = self.btn_hotkey if target == "main" else self.btn_burst_hotkey
         btn.configure(text="Nhấn phím...", fg_color=ACCENT_AMBER, text_color=BG_MAIN)
-        self.hotkeys.request_bind(lambda name, t=target: self.after(0, lambda: self._finish_bind(t, name)))
+        self.hotkeys.request_bind(lambda name, t=target: self._enqueue_ui(lambda: self._finish_bind(t, name)))
 
     def _finish_bind(self, target: str, name: str) -> None:
         self._binding_target = None
@@ -1777,10 +1892,10 @@ class AutoClickerApp(ctk.CTk):
             pass
 
     def _on_hotkey_press(self) -> None:
-        self.after(0, self._handle_hotkey_press_ui)
+        self._enqueue_ui(self._handle_hotkey_press_ui)
 
     def _on_hotkey_release(self) -> None:
-        self.after(0, self._handle_hotkey_release_ui)
+        self._enqueue_ui(self._handle_hotkey_release_ui)
 
     def _handle_hotkey_press_ui(self) -> None:
         try:
@@ -1795,17 +1910,22 @@ class AutoClickerApp(ctk.CTk):
 
         if cfg.active_mode == ClickMode.BURST.value:
             if cfg.burst.trigger_mode == BurstTriggerMode.HOLD_TO_AUTO.value:
-                self.engine.start_hold_burst(cfg)
+                started = self.engine.start_hold_burst(cfg)
             else:
                 if self.engine.is_running:
                     self.engine.stop()
-                else:
-                    self.engine.trigger_burst(cfg)
+                    return
+                started = self.engine.trigger_burst(cfg)
         else:
             if self.engine.is_running:
                 self.engine.stop()
-            else:
-                self.engine.start(cfg)
+                return
+            started = self.engine.start(cfg)
+        if not started and self.engine.has_live_worker:
+            self.lbl_status.configure(
+                text="● Đang dừng tác vụ cũ, vui lòng thử lại...",
+                text_color=ACCENT_AMBER,
+            )
 
     def _handle_hotkey_release_ui(self) -> None:
         if (
@@ -1815,13 +1935,18 @@ class AutoClickerApp(ctk.CTk):
         ):
             self.engine.stop()
 
-    def _fire_burst_now(self) -> None:
+    def _fire_burst_now(self, from_mouse: bool = True) -> None:
         try:
             cfg = self._collect_config_from_ui()
         except ValueError:
             messagebox.showerror("Lỗi", "Kiểm tra lại số lượng Burst và độ trễ (ms).")
             return
-        self.engine.trigger_burst(cfg)
+        run_cfg = self._with_mouse_safety_countdown(cfg, force_burst=True) if from_mouse else cfg
+        if not self.engine.trigger_burst(run_cfg) and self.engine.has_live_worker:
+            self.lbl_status.configure(
+                text="● Đang dừng tác vụ cũ, vui lòng thử lại...",
+                text_color=ACCENT_AMBER,
+            )
 
     def _toggle_start_stop(self) -> None:
         if self.engine.is_running:
@@ -1833,15 +1958,31 @@ class AutoClickerApp(ctk.CTk):
             messagebox.showerror("Lỗi", "Thông số nhập không hợp lệ.")
             return
         if self._active_tab == TAB_PIXEL:
-            self.engine.start_pixel_trigger(cfg)
+            started = self.engine.start_pixel_trigger(cfg)
         else:
-            self.engine.start(cfg)
+            run_cfg = self._with_mouse_safety_countdown(cfg, force_burst=False)
+            started = self.engine.start(run_cfg)
+        if not started and self.engine.has_live_worker:
+            self.lbl_status.configure(
+                text="● Đang dừng tác vụ cũ, vui lòng thử lại...",
+                text_color=ACCENT_AMBER,
+            )
+
+    def _on_input_blocked(self, message: str) -> None:
+        self._enqueue_ui(
+            lambda m=message: self.lbl_status.configure(
+                text=f"● ⚠ {m}",
+                text_color=ACCENT_RED,
+            )
+        )
 
     def _on_engine_state(self, running: bool, status_text: str) -> None:
         def _update() -> None:
+            is_warning = ("quyền admin" in status_text) or ("⚠" in status_text)
+            color = ACCENT_RED if is_warning else (ACCENT_GREEN if running else ACCENT_CYAN)
             self.lbl_status.configure(
                 text=f"● {status_text}",
-                text_color=ACCENT_GREEN if running else ACCENT_CYAN,
+                text_color=color,
             )
             self._update_start_button_label(running)
             if hasattr(self, "btn_pixel_trigger"):
@@ -1853,10 +1994,10 @@ class AutoClickerApp(ctk.CTk):
                 )
             self._sync_target_overlay()
 
-        self.after(0, _update)
+        self._enqueue_ui(_update)
 
     def _on_engine_stats(self, clicks: int, cycles: int) -> None:
-        self.after(0, lambda: self.lbl_stats.configure(text=f"Clicks: {clicks} | Chu kỳ: {cycles}"))
+        self._enqueue_ui(lambda: self.lbl_stats.configure(text=f"Clicks: {clicks} | Chu kỳ: {cycles}"))
 
     def _on_burst_progress(self, current: int, total: int) -> None:
         ratio = max(0.0, min(1.0, current / max(1, total)))
@@ -1865,10 +2006,10 @@ class AutoClickerApp(ctk.CTk):
             self.burst_progress.set(ratio)
             self.lbl_burst_progress.configure(text=f"{current} / {total}")
 
-        self.after(0, _update)
+        self._enqueue_ui(_update)
 
     def _on_countdown_tick(self, seconds_left: int) -> None:
-        self.after(0, lambda s=seconds_left: self.countdown_overlay.show_number(s))
+        self._enqueue_ui(lambda s=seconds_left: self.countdown_overlay.show_number(s))
 
     def _update_start_button_label(self, running: Optional[bool] = None) -> None:
         is_run = self.engine.is_running if running is None else running
@@ -1894,11 +2035,10 @@ class AutoClickerApp(ctk.CTk):
                 info = check_latest_release(APP_VERSION)
             except Exception as exc:
                 if not silent:
-                    self.after(
-                        0,
+                    self._enqueue_ui(
                         lambda e=exc: messagebox.showwarning(
                             "Kiểm tra cập nhật", f"Không thể kiểm tra bản mới: {e}"
-                        ),
+                        )
                     )
                 return
 
@@ -1914,7 +2054,7 @@ class AutoClickerApp(ctk.CTk):
                         "Kiểm tra cập nhật", f"Bạn đang dùng phiên bản mới nhất (v{APP_VERSION})."
                     )
 
-            self.after(0, _apply)
+            self._enqueue_ui(_apply)
 
         threading.Thread(target=_worker, daemon=True, name="AutoClick-UpdateCheck").start()
 
@@ -2070,16 +2210,19 @@ class AutoClickerApp(ctk.CTk):
                 profile_names=self.profile_mgr.list_names(),
                 active_profile_name=self.profile_mgr.get_active_name(),
             )
+            self.mini_bar.bind("<Configure>", lambda _e: self._refresh_app_window_rects())
         self._sync_mini_bar()
         self.withdraw()
         self.mini_bar.deiconify()
         self.mini_bar.lift()
+        self._refresh_app_window_rects()
 
     def _exit_mini_bar(self) -> None:
         if self.mini_bar is not None:
             self.mini_bar.withdraw()
         self.deiconify()
         self.lift()
+        self._refresh_app_window_rects()
 
     def _toggle_overlay_from_mini(self) -> None:
         if self.sw_target_overlay.get():
@@ -2122,15 +2265,22 @@ class AutoClickerApp(ctk.CTk):
         if self.tray_icon:
             self.tray_icon.stop()
             self.tray_icon = None
-        self.after(0, lambda: (self.deiconify(), self.lift()))
+        self._enqueue_ui(lambda: (self.deiconify(), self.lift(), self._refresh_app_window_rects()))
 
     def _quit_from_tray(self, _icon=None, _item=None) -> None:
         if self.tray_icon:
             self.tray_icon.stop()
             self.tray_icon = None
-        self.after(0, self._on_close)
+        self._enqueue_ui(self._on_close)
 
     def _on_close(self) -> None:
+        self._closing = True
+        if self._ui_poll_after_id is not None:
+            try:
+                self.after_cancel(self._ui_poll_after_id)
+            except Exception:
+                pass
+            self._ui_poll_after_id = None
         try:
             cfg = self._collect_config_from_ui()
             self.profile_mgr.save_profile(self.profile_mgr.get_active_name(), cfg)
@@ -2138,7 +2288,7 @@ class AutoClickerApp(ctk.CTk):
             pass
         if self.macro_recorder.is_recording:
             self.macro_recorder.stop()
-        self.engine.stop()
+        self.engine.stop(wait=True, timeout=0.5)
         self.overlay_mgr.clear()
         self.countdown_overlay.hide()
         if self.mini_bar is not None:

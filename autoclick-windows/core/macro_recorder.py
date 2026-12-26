@@ -25,10 +25,12 @@ class MacroRecorder:
         stop_key: str = "F9",
         on_step_recorded: Optional[Callable[[TargetPoint, int], None]] = None,
         on_recording_stopped: Optional[Callable[[List[TargetPoint]], None]] = None,
+        should_ignore_point: Optional[Callable[[int, int], bool]] = None,
     ) -> None:
         self.stop_key = stop_key.upper()
         self.on_step_recorded = on_step_recorded
         self.on_recording_stopped = on_recording_stopped
+        self.should_ignore_point = should_ignore_point
 
         self._lock = threading.Lock()
         self._recording = False
@@ -200,12 +202,23 @@ class MacroRecorder:
             return name
         return name or ""
 
+    def _is_ignored_point(self, x: int, y: int) -> bool:
+        if self.should_ignore_point is None:
+            return False
+        try:
+            return bool(self.should_ignore_point(int(x), int(y)))
+        except Exception:
+            return False
+
     def _on_click(self, x: int, y: int, button, pressed: bool) -> None:
         if not self._recording:
             return
         btn_val = self._map_mouse_button(button)
         now = time.perf_counter()
         if pressed:
+            if self._is_ignored_point(x, y):
+                self._down_info = None
+                return
             self._down_info = (int(x), int(y), btn_val, now)
             return
 
@@ -214,6 +227,8 @@ class MacroRecorder:
         sx, sy, down_btn, down_ts = self._down_info
         self._down_info = None
         dist = math.hypot(int(x) - sx, int(y) - sy)
+        if dist < self.DRAG_THRESHOLD_PX and self._is_ignored_point(x, y):
+            return
         dur_ms = max(20, int(round((now - down_ts) * 1000)))
         if dist >= self.DRAG_THRESHOLD_PX:
             step = TargetPoint(

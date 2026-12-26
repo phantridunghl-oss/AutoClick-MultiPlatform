@@ -243,20 +243,20 @@ class Win32InputBackend:
         )
         return INPUT(type=INPUT_KEYBOARD, ki=ki)
 
-    def move_to(self, x: int, y: int) -> None:
+    def move_to(self, x: int, y: int) -> bool:
         if not IS_WINDOWS:
-            return
+            return True
         nx, ny = self._to_absolute_coords(x, y)
         inp = self._make_mouse_input(
             MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             nx,
             ny,
         )
-        _SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        return _SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)) == 1
 
-    def click(self, button: str = MouseButton.LEFT.value, pos: Optional[Tuple[int, int]] = None) -> None:
+    def click(self, button: str = MouseButton.LEFT.value, pos: Optional[Tuple[int, int]] = None) -> bool:
         if not IS_WINDOWS:
-            return
+            return True
         down_flag, up_flag = self._BUTTON_FLAGS.get(button, (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP))
         inputs = []
         if pos is not None:
@@ -271,7 +271,7 @@ class Win32InputBackend:
         inputs.append(self._make_mouse_input(down_flag))
         inputs.append(self._make_mouse_input(up_flag))
         arr = (INPUT * len(inputs))(*inputs)
-        _SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
+        return _SendInput(len(inputs), arr, ctypes.sizeof(INPUT)) == len(inputs)
 
     def click_batch(
         self,
@@ -298,37 +298,40 @@ class Win32InputBackend:
             inputs.append(self._make_mouse_input(down_flag))
             inputs.append(self._make_mouse_input(up_flag))
         arr = (INPUT * len(inputs))(*inputs)
-        _SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
-        return n
+        sent_events = int(_SendInput(len(inputs), arr, ctypes.sizeof(INPUT)))
+        offset = 1 if pos is not None else 0
+        return max(0, (sent_events - offset) // 2)
 
-    def double_click(self, button: str = MouseButton.LEFT.value, pos: Optional[Tuple[int, int]] = None) -> None:
-        self.click(button=button, pos=pos)
+    def double_click(self, button: str = MouseButton.LEFT.value, pos: Optional[Tuple[int, int]] = None) -> bool:
+        ok1 = self.click(button=button, pos=pos)
+        if not ok1:
+            return False
         precise_sleep(0.025)
-        self.click(button=button, pos=pos)
+        return self.click(button=button, pos=pos)
 
-    def key_press(self, key_name: str = "Space") -> None:
+    def key_press(self, key_name: str = "Space") -> bool:
         if not IS_WINDOWS:
-            return
+            return True
         vk = resolve_vk_code(key_name)
         inputs = [self._make_key_input(vk, key_up=False), self._make_key_input(vk, key_up=True)]
         arr = (INPUT * len(inputs))(*inputs)
-        _SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
+        return _SendInput(len(inputs), arr, ctypes.sizeof(INPUT)) == len(inputs)
 
     def scroll(
         self,
         direction: str = "up",
         amount: int = 3,
         pos: Optional[Tuple[int, int]] = None,
-    ) -> None:
+    ) -> bool:
         if not IS_WINDOWS:
-            return
-        if pos is not None:
-            self.move_to(pos[0], pos[1])
+            return True
+        if pos is not None and not self.move_to(pos[0], pos[1]):
+            return False
         delta = WHEEL_DELTA * max(1, int(amount))
         if direction == "down":
             delta = -delta
         inp = self._make_mouse_input(MOUSEEVENTF_WHEEL, mouse_data=delta)
-        _SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        return _SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)) == 1
 
     def long_press(
         self,
@@ -336,20 +339,22 @@ class Win32InputBackend:
         pos: Optional[Tuple[int, int]] = None,
         hold_ms: int = 300,
         stop_checker=None,
-    ) -> None:
+    ) -> bool:
         if not IS_WINDOWS:
             precise_sleep(hold_ms / 1000.0, stop_checker)
-            return
+            return True
         down_flag, up_flag = self._BUTTON_FLAGS.get(button, (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP))
         if pos is not None:
             self.move_to(pos[0], pos[1])
         down_inp = self._make_mouse_input(down_flag)
-        _SendInput(1, ctypes.byref(down_inp), ctypes.sizeof(INPUT))
+        if _SendInput(1, ctypes.byref(down_inp), ctypes.sizeof(INPUT)) != 1:
+            return False
         try:
             precise_sleep(max(10, hold_ms) / 1000.0, stop_checker)
         finally:
             up_inp = self._make_mouse_input(up_flag)
             _SendInput(1, ctypes.byref(up_inp), ctypes.sizeof(INPUT))
+        return True
 
     def swipe(
         self,
@@ -358,16 +363,17 @@ class Win32InputBackend:
         duration_ms: int = 250,
         button: str = MouseButton.LEFT.value,
         stop_checker=None,
-    ) -> None:
+    ) -> bool:
         if not IS_WINDOWS:
             precise_sleep(duration_ms / 1000.0, stop_checker)
-            return
+            return True
         down_flag, up_flag = self._BUTTON_FLAGS.get(button, (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP))
         sx, sy = start_pos
         ex, ey = end_pos
         self.move_to(sx, sy)
         down_inp = self._make_mouse_input(down_flag)
-        _SendInput(1, ctypes.byref(down_inp), ctypes.sizeof(INPUT))
+        if _SendInput(1, ctypes.byref(down_inp), ctypes.sizeof(INPUT)) != 1:
+            return False
         try:
             steps = max(5, min(60, duration_ms // 8))
             step_delay = (max(10, duration_ms) / 1000.0) / steps
@@ -382,3 +388,4 @@ class Win32InputBackend:
         finally:
             up_inp = self._make_mouse_input(up_flag)
             _SendInput(1, ctypes.byref(up_inp), ctypes.sizeof(INPUT))
+        return True
