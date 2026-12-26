@@ -23,6 +23,8 @@ class ClickEngine:
     """Zero-Lag multi-mode AutoClick engine with Batched Burst, Pixel Color Trigger, Countdown & Window Lock."""
 
     INPUT_BLOCKED_MSG = "Input bị chặn — hãy chạy app bằng quyền admin"
+    ADMIN_REQUIRED_MSG = "Cửa sổ này chạy quyền admin, hãy chạy AutoClick bằng quyền admin"
+    UIPI_CHECK_INTERVAL_SEC = 1.0
 
     def __init__(
         self,
@@ -47,6 +49,8 @@ class ClickEngine:
         self._worker: Optional[threading.Thread] = None
         self._running = False
         self._blocked_notified = False
+        self._uipi_warned = False
+        self._last_uipi_check_ts: float = 0.0
         self._total_clicks = 0
         self._completed_cycles = 0
 
@@ -106,6 +110,35 @@ class ClickEngine:
                 except Exception:
                     pass
 
+    def _check_foreground_elevation(self, force: bool = False) -> bool:
+        checker = getattr(self.backend, "is_foreground_window_requires_admin", None)
+        if checker is None:
+            return False
+        now = time.perf_counter()
+        if not force and (now - self._last_uipi_check_ts) < self.UIPI_CHECK_INTERVAL_SEC:
+            return False
+        self._last_uipi_check_ts = now
+        try:
+            requires_admin = bool(checker())
+        except Exception:
+            requires_admin = False
+        if requires_admin:
+            if not self._uipi_warned:
+                self._uipi_warned = True
+                self._emit_state(self._running, f"⚠ {self.ADMIN_REQUIRED_MSG}")
+                if self.on_input_blocked:
+                    try:
+                        self.on_input_blocked(self.ADMIN_REQUIRED_MSG)
+                    except Exception:
+                        pass
+            return True
+        return False
+
+    def _active_status_text(self, resume_status: str) -> str:
+        if self._uipi_warned:
+            return f"⚠ {self.ADMIN_REQUIRED_MSG}"
+        return resume_status
+
     def _run_countdown(self, seconds: int) -> bool:
         """Run an interruptible countdown before executing. Returns False if stopped."""
         sec = max(0, min(60, int(seconds)))
@@ -116,7 +149,8 @@ class ClickEngine:
                 if self._stop_event.is_set():
                     return False
                 self._emit_countdown(remaining)
-                self._emit_state(True, f"⏳ Bắt đầu sau {remaining}s...")
+                if not self._uipi_warned:
+                    self._emit_state(True, f"⏳ Bắt đầu sau {remaining}s...")
                 precise_sleep(1.0, self._stop_event.is_set)
             return not self._stop_event.is_set()
         finally:
@@ -175,7 +209,7 @@ class ClickEngine:
         self._emit_state(True, f"⏸ Tạm dừng (đợi cửa sổ: {config.window_lock.window_title})")
         while not self._stop_event.is_set():
             if self._is_target_window_active(config):
-                self._emit_state(True, resume_status)
+                self._emit_state(True, self._active_status_text(resume_status))
                 return True
             precise_sleep(0.15, self._stop_event.is_set)
         return False
@@ -225,16 +259,21 @@ class ClickEngine:
         self._total_clicks += 1
         return True
 
+    def _reset_run_state(self) -> None:
+        self._stop_event.clear()
+        self._blocked_notified = False
+        self._uipi_warned = False
+        self._last_uipi_check_ts = 0.0
+        self._total_clicks = 0
+        self._completed_cycles = 0
+        self._running = True
+
     def trigger_burst(self, config: AppConfig, skip_countdown: bool = False) -> bool:
         """Fire a one-shot Burst sequence of N clicks (batched SendInput for 0-5ms) and stop."""
         with self._lock:
             if self._running or self.has_live_worker:
                 return False
-            self._stop_event.clear()
-            self._blocked_notified = False
-            self._total_clicks = 0
-            self._completed_cycles = 0
-            self._running = True
+            self._reset_run_state()
             self._worker = threading.Thread(
                 target=self._run_burst_worker,
                 args=(config, skip_countdown),
@@ -253,11 +292,7 @@ class ClickEngine:
         with self._lock:
             if self._running or self.has_live_worker:
                 return False
-            self._stop_event.clear()
-            self._blocked_notified = False
-            self._total_clicks = 0
-            self._completed_cycles = 0
-            self._running = True
+            self._reset_run_state()
             target_fn = (
                 self._run_multi_worker
                 if mode == ClickMode.MULTI.value
@@ -277,11 +312,7 @@ class ClickEngine:
         with self._lock:
             if self._running or self.has_live_worker:
                 return False
-            self._stop_event.clear()
-            self._blocked_notified = False
-            self._total_clicks = 0
-            self._completed_cycles = 0
-            self._running = True
+            self._reset_run_state()
             self._worker = threading.Thread(
                 target=self._run_pixel_trigger_worker,
                 args=(config,),
@@ -296,11 +327,7 @@ class ClickEngine:
         with self._lock:
             if self._running or self.has_live_worker:
                 return False
-            self._stop_event.clear()
-            self._blocked_notified = False
-            self._total_clicks = 0
-            self._completed_cycles = 0
-            self._running = True
+            self._reset_run_state()
             self._worker = threading.Thread(
                 target=self._run_hold_burst_worker,
                 args=(config,),
@@ -349,6 +376,7 @@ class ClickEngine:
                     break
                 if not self._wait_for_target_window(config, resume_status):
                     break
+                self._check_foreground_elevation(force=False)
                 chunk = min(chunk_cap, count - done)
                 sent = batch_fn(chunk, button=burst.button, pos=base_pos)
                 if sent <= 0:
@@ -366,6 +394,7 @@ class ClickEngine:
                     break
                 if not self._wait_for_target_window(config, resume_status):
                     break
+                self._check_foreground_elevation(force=False)
                 pos = self._apply_pos_jitter(base_pos, anti)
                 self._perform_action(action=burst.action, button=burst.button, pos=pos)
                 done = i + 1
@@ -381,14 +410,18 @@ class ClickEngine:
         count = max(1, min(10000, burst.count))
         resume_status = f"Đang chạy Burst {count}x..."
         try:
+            self._check_foreground_elevation(force=True)
             if not skip_countdown and not self._run_countdown(config.countdown_seconds):
                 return
-            self._emit_state(True, resume_status)
+            self._check_foreground_elevation(force=True)
+            self._emit_state(True, self._active_status_text(resume_status))
             self._execute_burst_sequence(config, resume_status)
             self._completed_cycles = 1
             self._emit_stats()
         finally:
-            if self._blocked_notified and self._total_clicks == 0:
+            if self._uipi_warned:
+                self._emit_state(False, f"⚠ {self.ADMIN_REQUIRED_MSG}")
+            elif self._blocked_notified and self._total_clicks == 0:
                 self._emit_state(False, f"⚠ {self.INPUT_BLOCKED_MSG}")
             else:
                 self._emit_state(False, f"Hoàn thành Burst ({self._total_clicks} clicks)")
@@ -397,7 +430,8 @@ class ClickEngine:
         burst = config.burst
         anti = config.anti_detection
         resume_status = "Hold-to-Auto đang chạy..."
-        self._emit_state(True, resume_status)
+        self._check_foreground_elevation(force=True)
+        self._emit_state(True, self._active_status_text(resume_status))
         batch_fn = getattr(self.backend, "click_batch", None)
         can_batch = (
             batch_fn is not None
@@ -415,6 +449,7 @@ class ClickEngine:
             while not self._stop_event.is_set():
                 if not self._wait_for_target_window(config, resume_status):
                     break
+                self._check_foreground_elevation(force=False)
                 if can_batch:
                     sent = batch_fn(4, button=burst.button, pos=base_pos)
                     if sent <= 0:
@@ -434,7 +469,9 @@ class ClickEngine:
                     precise_sleep(delay_s, self._stop_event.is_set)
             self._emit_stats()
         finally:
-            if self._blocked_notified and self._total_clicks == 0:
+            if self._uipi_warned:
+                self._emit_state(False, f"⚠ {self.ADMIN_REQUIRED_MSG}")
+            elif self._blocked_notified and self._total_clicks == 0:
                 self._emit_state(False, f"⚠ {self.INPUT_BLOCKED_MSG}")
             else:
                 self._emit_state(False, f"Đã thả phím ({self._total_clicks} clicks)")
@@ -445,10 +482,12 @@ class ClickEngine:
         anti = config.anti_detection
         resume_status = "Đang chạy Single Target..."
         try:
+            self._check_foreground_elevation(force=True)
             if not self._run_countdown(config.countdown_seconds):
                 return
+            self._check_foreground_elevation(force=True)
             start_time = time.perf_counter()
-            self._emit_state(True, resume_status)
+            self._emit_state(True, self._active_status_text(resume_status))
             if single.use_current_pos:
                 base_pos: Optional[Tuple[int, int]] = (
                     self.backend.get_cursor_pos()
@@ -460,6 +499,7 @@ class ClickEngine:
             while not self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
                 if not self._wait_for_target_window(config, resume_status):
                     break
+                self._check_foreground_elevation(force=False)
                 pos = self._apply_pos_jitter(base_pos, anti)
                 self._perform_action(
                     action=single.action,
@@ -474,7 +514,9 @@ class ClickEngine:
                 precise_sleep(delay_s, self._stop_event.is_set)
             self._emit_stats()
         finally:
-            if self._blocked_notified and self._total_clicks == 0:
+            if self._uipi_warned:
+                self._emit_state(False, f"⚠ {self.ADMIN_REQUIRED_MSG}")
+            elif self._blocked_notified and self._total_clicks == 0:
                 self._emit_state(False, f"⚠ {self.INPUT_BLOCKED_MSG}")
             else:
                 self._emit_state(False, f"Đã dừng ({self._total_clicks} clicks)")
@@ -488,21 +530,26 @@ class ClickEngine:
         anti = config.anti_detection
         resume_status = f"Đang chạy kịch bản ({len(targets)} điểm)..."
         try:
+            self._check_foreground_elevation(force=True)
             if not self._run_countdown(config.countdown_seconds):
                 return
+            self._check_foreground_elevation(force=True)
             start_time = time.perf_counter()
-            self._emit_state(True, resume_status)
+            self._emit_state(True, self._active_status_text(resume_status))
             while not self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
                 for point in targets:
                     if self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
                         break
                     if not self._wait_for_target_window(config, resume_status):
                         return
+                    self._check_foreground_elevation(force=False)
                     self._execute_target_point(config, point, anti, stop_cfg, start_time, resume_status)
                 self._completed_cycles += 1
                 self._emit_stats()
         finally:
-            if self._blocked_notified and self._total_clicks == 0:
+            if self._uipi_warned:
+                self._emit_state(False, f"⚠ {self.ADMIN_REQUIRED_MSG}")
+            elif self._blocked_notified and self._total_clicks == 0:
                 self._emit_state(False, f"⚠ {self.INPUT_BLOCKED_MSG}")
             else:
                 self._emit_state(False, f"Đã dừng ({self._completed_cycles} chu kỳ, {self._total_clicks} clicks)")
@@ -513,10 +560,12 @@ class ClickEngine:
         target_rgb = (px.target_r, px.target_g, px.target_b)
         resume_status = f"🎨 Đang quét màu ({px.x}, {px.y})..."
         try:
+            self._check_foreground_elevation(force=True)
             if not self._run_countdown(config.countdown_seconds):
                 return
+            self._check_foreground_elevation(force=True)
             start_time = time.perf_counter()
-            self._emit_state(True, resume_status)
+            self._emit_state(True, self._active_status_text(resume_status))
             baseline = self.pixel_scanner.grab_pixel(px.x, px.y)
             was_matching = baseline is not None and rgb_matches(baseline, target_rgb, px.tolerance)
             if baseline is None:
@@ -526,6 +575,7 @@ class ClickEngine:
             while not self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
                 if not self._wait_for_target_window(config, resume_status):
                     break
+                self._check_foreground_elevation(force=False)
                 current = self.pixel_scanner.grab_pixel(px.x, px.y)
                 if current is not None:
                     if px.mode == PixelTriggerMode.COLOR_CHANGED.value:
@@ -551,7 +601,9 @@ class ClickEngine:
                         continue
                 precise_sleep(poll_sec, self._stop_event.is_set)
         finally:
-            if self._blocked_notified and self._total_clicks == 0:
+            if self._uipi_warned:
+                self._emit_state(False, f"⚠ {self.ADMIN_REQUIRED_MSG}")
+            elif self._blocked_notified and self._total_clicks == 0:
                 self._emit_state(False, f"⚠ {self.INPUT_BLOCKED_MSG}")
             else:
                 self._emit_state(False, f"Đã dừng quét màu ({self._total_clicks} clicks)")
@@ -572,6 +624,7 @@ class ClickEngine:
                 return
             if not self._wait_for_target_window(config, resume_status):
                 return
+            self._check_foreground_elevation(force=False)
             start_pos = (
                 None
                 if point.action == ActionType.KEY_PRESS.value

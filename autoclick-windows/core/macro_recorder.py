@@ -6,7 +6,7 @@ import threading
 import time
 from typing import Callable, List, Optional, Tuple
 
-from .models import ActionType, MouseButton, TargetPoint
+from .models import ActionType, MouseButton, TargetPoint, _canon_key
 
 try:
     from pynput import keyboard, mouse
@@ -26,8 +26,10 @@ class MacroRecorder:
         on_step_recorded: Optional[Callable[[TargetPoint, int], None]] = None,
         on_recording_stopped: Optional[Callable[[List[TargetPoint]], None]] = None,
         should_ignore_point: Optional[Callable[[int, int], bool]] = None,
+        emergency_stop_key: str = "F8",
     ) -> None:
         self.stop_key = stop_key.upper()
+        self.emergency_stop_key = _canon_key(emergency_stop_key)
         self.on_step_recorded = on_step_recorded
         self.on_recording_stopped = on_recording_stopped
         self.should_ignore_point = should_ignore_point
@@ -39,6 +41,9 @@ class MacroRecorder:
         self._down_info: Optional[Tuple[int, int, str, float]] = None
         self._mouse_listener = None
         self._key_listener = None
+
+    def set_emergency_stop_key(self, key: str) -> None:
+        self.emergency_stop_key = _canon_key(key)
 
     @property
     def is_recording(self) -> bool:
@@ -210,8 +215,22 @@ class MacroRecorder:
         except Exception:
             return False
 
+    @staticmethod
+    def _normalize_mouse_btn_token(btn) -> str:
+        name = getattr(btn, "name", str(btn)).lower()
+        if name in ("x1", "button8", "side1"):
+            return "MOUSE4"
+        if name in ("x2", "button9", "side2"):
+            return "MOUSE5"
+        return name.upper()
+
     def _on_click(self, x: int, y: int, button, pressed: bool) -> None:
         if not self._recording:
+            return
+        if self.emergency_stop_key and self._normalize_mouse_btn_token(button) == self.emergency_stop_key:
+            self._down_info = None
+            if pressed:
+                threading.Thread(target=self.stop, daemon=True).start()
             return
         btn_val = self._map_mouse_button(button)
         now = time.perf_counter()
@@ -261,8 +280,10 @@ class MacroRecorder:
         key_name = self._map_key_name(key)
         if not key_name:
             return
-        if key_name.upper() == self.stop_key:
-            # Stop recording cleanly on F9 without recording F9 itself
+        if key_name.upper() == self.stop_key or (
+            self.emergency_stop_key and _canon_key(key_name) == self.emergency_stop_key
+        ):
+            # Stop recording cleanly on F9 or emergency stop key without recording the key itself
             threading.Thread(target=self.stop, daemon=True).start()
             return
         self.record_manual_key(key_name)

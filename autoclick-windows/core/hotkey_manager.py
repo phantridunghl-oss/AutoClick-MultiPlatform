@@ -92,11 +92,15 @@ class HotkeyManager:
         burst_hotkey: str = "",
         on_burst_press: Optional[Callable[[], None]] = None,
         on_record_hotkey: Optional[Callable[[], None]] = None,
+        emergency_stop_hotkey: str = "F8",
+        on_emergency_stop: Optional[Callable[[], None]] = None,
     ) -> None:
         self._hotkey = _canon(hotkey)
         self._burst_hotkey = _canon(burst_hotkey)
+        self._emergency_stop_hotkey = _canon(emergency_stop_hotkey)
         self.on_burst_press = on_burst_press
         self.on_record_hotkey = on_record_hotkey
+        self.on_emergency_stop = on_emergency_stop
         self._bind_callback: Optional[Callable[[str], None]] = None
         self._swallow: Optional[str] = None
         self.on_trigger_press = on_trigger_press
@@ -118,6 +122,10 @@ class HotkeyManager:
     def set_burst_hotkey(self, hotkey: str) -> None:
         with self._lock:
             self._burst_hotkey = _canon(hotkey)
+
+    def set_emergency_stop_hotkey(self, hotkey: str) -> None:
+        with self._lock:
+            self._emergency_stop_hotkey = _canon(hotkey)
 
     def request_bind(self, callback: Callable[[str], None]) -> None:
         """Capture the next key / mouse button (except left click). Triggers are suspended meanwhile."""
@@ -188,6 +196,18 @@ class HotkeyManager:
         with self._lock:
             if self._swallow == name:
                 return
+            is_emergency = (
+                bool(self._emergency_stop_hotkey)
+                and name == self._emergency_stop_hotkey
+                and name != self._hotkey
+                and name != self._burst_hotkey
+                and name != "F9"
+            )
+            emergency_cb = self.on_emergency_stop if is_emergency else None
+        if is_emergency:
+            if emergency_cb:
+                emergency_cb()
+            return
         if _is_ctrl_key(name):
             with self._lock:
                 self._ctrl_pressed = True
@@ -251,6 +271,19 @@ class HotkeyManager:
                 return
             if self._bind_callback is not None:
                 return
+            is_emergency = (
+                pressed
+                and bool(self._emergency_stop_hotkey)
+                and btn_name == self._emergency_stop_hotkey
+                and btn_name != self._hotkey
+                and btn_name != self._burst_hotkey
+                and btn_name != "F9"
+            )
+            emergency_cb = self.on_emergency_stop if is_emergency else None
+        if is_emergency:
+            if emergency_cb:
+                emergency_cb()
+            return
         if pressed and getattr(button, "name", "") == "left":
             cb = None
             with self._lock:

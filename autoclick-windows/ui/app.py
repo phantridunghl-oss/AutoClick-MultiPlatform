@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import queue
 import sys
 import threading
 import tkinter as tk
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from tkinter import filedialog, messagebox
 from typing import Callable, Dict, List, Optional, Tuple
@@ -20,7 +22,7 @@ except Exception:  # pragma: no cover
     ImageDraw = None
 
 from core.engine import ClickEngine
-from core.hotkey_manager import HotkeyManager, format_binding_label
+from core.hotkey_manager import HotkeyManager, _canon, format_binding_label
 from core.macro_recorder import MacroRecorder
 from core.models import (
     ActionType,
@@ -31,6 +33,7 @@ from core.models import (
     PixelTriggerMode,
     StopConditionType,
     TargetPoint,
+    is_valid_emergency_stop_hotkey,
 )
 from core.pixel_scanner import PixelScanner
 from core.profiles import ProfileManager
@@ -143,6 +146,27 @@ def _load_tray_icon_image():
     draw.ellipse((8, 8, 56, 56), outline=(6, 182, 212, 255), width=4)
     draw.polygon([(35, 10), (20, 34), (31, 34), (27, 54), (44, 28), (33, 28)], fill=(245, 158, 11, 255))
     return img
+
+
+def _setup_ui_logger(log_dir: Path) -> logging.Logger:
+    logger = logging.getLogger("autoclicker.ui")
+    logger.setLevel(logging.ERROR)
+    logger.propagate = False
+    if logger.handlers:
+        return logger
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(
+            log_dir / "ui_errors.log",
+            maxBytes=512 * 1024,
+            backupCount=2,
+            encoding="utf-8",
+        )
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+        logger.addHandler(handler)
+    except Exception:
+        pass
+    return logger
 
 
 def _make_entry(parent, width: int = 110, placeholder_text: str = "", height: int = CTRL_HEIGHT) -> ctk.CTkEntry:
@@ -423,6 +447,8 @@ class AutoClickerApp(ctk.CTk):
         self._ui_queue: "queue.Queue[Callable[[], None]]" = queue.Queue()
         self._ui_poll_after_id: Optional[str] = None
         self._closing = False
+        self._ui_logger = _setup_ui_logger(self.profile_mgr.storage_path.parent)
+        self._emergency_stop_value = self.config_data.emergency_stop_hotkey or "F8"
 
         # W4: thread-safe app window bounds / HWND tracking for MacroRecorder filter
         self._window_rect_lock = threading.Lock()
@@ -442,6 +468,7 @@ class AutoClickerApp(ctk.CTk):
             on_step_recorded=self._on_macro_step_recorded,
             on_recording_stopped=self._on_macro_recording_stopped,
             should_ignore_point=self._is_point_in_app_window,
+            emergency_stop_key=self._emergency_stop_value,
         )
         self.hotkeys = HotkeyManager(
             hotkey=self.config_data.hotkey,
@@ -451,6 +478,8 @@ class AutoClickerApp(ctk.CTk):
             on_burst_press=lambda: self._enqueue_ui(lambda: self._fire_burst_now(from_mouse=False)),
             on_profile_hotkey=lambda idx: self._enqueue_ui(lambda i=idx: self._switch_profile_by_index(i)),
             on_record_hotkey=lambda: self._enqueue_ui(self._toggle_macro_recording),
+            emergency_stop_hotkey=self._emergency_stop_value,
+            on_emergency_stop=self._on_emergency_stop,
         )
 
         self._build_ui()
@@ -488,7 +517,10 @@ class AutoClickerApp(ctk.CTk):
             try:
                 fn()
             except Exception:
-                pass
+                try:
+                    self._ui_logger.exception("Unhandled exception in UI queue callback")
+                except Exception:
+                    pass
         if not self._closing:
             self._ui_poll_after_id = self.after(16, self._drain_ui_queue)
 
@@ -1354,9 +1386,42 @@ class AutoClickerApp(ctk.CTk):
         self.ent_stop_min = _make_entry(dur_row, width=42, placeholder_text="Ph")
         self.ent_stop_min.pack(side="right")
 
-        # Card 2: Anti-Detection (2-column jitter)
+        # Card 2: Emergency Stop Hotkey
+        emerg_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
+        emerg_box.grid(row=1, column=0, columnspan=2, sticky="ew", padx=4, pady=(0, 5))
+        emerg_row = ctk.CTkFrame(emerg_box, fg_color="transparent")
+        emerg_row.pack(fill="x", padx=8, pady=(6, 2))
+        ctk.CTkLabel(
+            emerg_row,
+            text="🛑 Phím dừng khẩn cấp",
+            text_color=ACCENT_RED,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+        ).pack(side="left")
+        self.btn_emergency_hotkey = ctk.CTkButton(
+            emerg_row,
+            text=f"[ {format_binding_label(self._emergency_stop_value)} ]",
+            width=110,
+            height=CTRL_HEIGHT,
+            corner_radius=8,
+            fg_color=BG_CARD,
+            hover_color=BTN_SURFACE_HOVER,
+            border_width=1,
+            border_color=ACCENT_RED,
+            text_color=ACCENT_RED,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=lambda: self._begin_bind("emergency"),
+        )
+        self.btn_emergency_hotkey.pack(side="right")
+        ctk.CTkLabel(
+            emerg_box,
+            text="Dừng ngay mọi tác vụ • Không trùng Start, Burst, F9",
+            text_color=TEXT_MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=10),
+        ).pack(anchor="w", padx=8, pady=(0, 6))
+
+        # Card 3: Anti-Detection (2-column jitter)
         anti_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
-        anti_box.grid(row=1, column=0, columnspan=2, sticky="ew", padx=4, pady=(0, 5))
+        anti_box.grid(row=2, column=0, columnspan=2, sticky="ew", padx=4, pady=(0, 5))
         anti_box.grid_columnconfigure(0, weight=1, uniform="anti")
         anti_box.grid_columnconfigure(1, weight=1, uniform="anti")
 
@@ -1379,9 +1444,9 @@ class AutoClickerApp(ctk.CTk):
         self.ent_jitter_px = _make_entry(anti_box, width=120)
         self.ent_jitter_px.grid(row=2, column=1, sticky="ew", padx=(4, 8), pady=(1, 6))
 
-        # Card 3: Window Lock
+        # Card 4: Window Lock
         lock_box = ctk.CTkFrame(f, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
-        lock_box.grid(row=2, column=0, columnspan=2, sticky="ew", padx=4, pady=(0, 5))
+        lock_box.grid(row=3, column=0, columnspan=2, sticky="ew", padx=4, pady=(0, 5))
         self.sw_window_lock = ctk.CTkSwitch(
             lock_box,
             text="Khóa cửa sổ đích (Tự dừng khi Alt+Tab)",
@@ -1421,7 +1486,7 @@ class AutoClickerApp(ctk.CTk):
             command=self._refresh_window_list,
         ).pack(side="right")
 
-        # Card 4: Profile & Preset Quick Actions (2-column grid)
+        # Card 5: Profile & Preset Quick Actions (2-column grid)
         ctk.CTkButton(
             f,
             text="💾 Lưu Profile",
@@ -1432,7 +1497,7 @@ class AutoClickerApp(ctk.CTk):
             text_color=ACCENT_GREEN,
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._save_current_profile,
-        ).grid(row=3, column=0, sticky="ew", padx=(4, 3), pady=(0, 4))
+        ).grid(row=4, column=0, sticky="ew", padx=(4, 3), pady=(0, 4))
         ctk.CTkButton(
             f,
             text="✏ Đổi tên Profile",
@@ -1443,7 +1508,7 @@ class AutoClickerApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._rename_current_profile,
-        ).grid(row=3, column=1, sticky="ew", padx=(3, 4), pady=(0, 4))
+        ).grid(row=4, column=1, sticky="ew", padx=(3, 4), pady=(0, 4))
 
         ctk.CTkButton(
             f,
@@ -1455,7 +1520,7 @@ class AutoClickerApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._save_preset,
-        ).grid(row=4, column=0, sticky="ew", padx=(4, 3), pady=(0, 4))
+        ).grid(row=5, column=0, sticky="ew", padx=(4, 3), pady=(0, 4))
         ctk.CTkButton(
             f,
             text="📂 Nhập Preset JSON",
@@ -1466,7 +1531,7 @@ class AutoClickerApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             command=self._load_preset,
-        ).grid(row=4, column=1, sticky="ew", padx=(3, 4), pady=(0, 4))
+        ).grid(row=5, column=1, sticky="ew", padx=(3, 4), pady=(0, 4))
 
     # ------------------------------------------------------------ Tab Switching
     def _show_tab(self, name: str) -> None:
@@ -1499,6 +1564,7 @@ class AutoClickerApp(ctk.CTk):
         cfg.active_mode = self._current_tab_mode()
         cfg.hotkey = self._hotkey_value
         cfg.burst_hotkey = self._burst_hotkey_value
+        cfg.emergency_stop_hotkey = self._emergency_stop_value
         cfg.always_on_top = self._topmost_on
         cfg.show_target_overlay = bool(self.sw_target_overlay.get())
         cfg.countdown_seconds = int(self.ent_countdown.get() or 0)
@@ -1558,6 +1624,7 @@ class AutoClickerApp(ctk.CTk):
         cfg = self.config_data
         self._hotkey_value = cfg.hotkey or "F6"
         self._burst_hotkey_value = cfg.burst_hotkey or ""
+        self._emergency_stop_value = cfg.emergency_stop_hotkey or "F8"
         self._refresh_bind_buttons()
         self._set_topmost(bool(cfg.always_on_top))
 
@@ -1863,23 +1930,61 @@ class AutoClickerApp(ctk.CTk):
             fg_color=self._bind_default_color,
             text_color=ACCENT_AMBER,
         )
+        if hasattr(self, "btn_emergency_hotkey"):
+            hk_emerg = format_binding_label(self._emergency_stop_value)
+            self.btn_emergency_hotkey.configure(
+                text=f"[ {hk_emerg} ]",
+                fg_color=BG_CARD,
+                text_color=ACCENT_RED,
+            )
         self._update_start_button_label()
 
     def _begin_bind(self, target: str) -> None:
         if self.engine.is_running:
             self.engine.stop()
         self._binding_target = target
-        btn = self.btn_hotkey if target == "main" else self.btn_burst_hotkey
+        if target == "main":
+            btn = self.btn_hotkey
+        elif target == "burst":
+            btn = self.btn_burst_hotkey
+        else:
+            btn = self.btn_emergency_hotkey
         btn.configure(text="Nhấn phím...", fg_color=ACCENT_AMBER, text_color=BG_MAIN)
         self.hotkeys.request_bind(lambda name, t=target: self._enqueue_ui(lambda: self._finish_bind(t, name)))
 
     def _finish_bind(self, target: str, name: str) -> None:
         self._binding_target = None
-        if target == "main":
+        if target == "emergency":
+            if not is_valid_emergency_stop_hotkey(name, self._hotkey_value, self._burst_hotkey_value):
+                self._refresh_bind_buttons()
+                messagebox.showwarning(
+                    "Phím không hợp lệ",
+                    "Phím dừng khẩn cấp không được trùng phím Start, phím Burst hoặc F9.",
+                )
+                return
+            self._emergency_stop_value = name
+            self.config_data.emergency_stop_hotkey = name
+            self.hotkeys.set_emergency_stop_hotkey(name)
+            self.macro_recorder.set_emergency_stop_key(name)
+        elif target == "main":
+            if _canon(name) == _canon(self._emergency_stop_value):
+                self._refresh_bind_buttons()
+                messagebox.showwarning(
+                    "Trùng phím",
+                    f"Phím {format_binding_label(name)} đang được dùng làm phím dừng khẩn cấp.",
+                )
+                return
             self._hotkey_value = name
             self.config_data.hotkey = name
             self.hotkeys.set_hotkey(name)
         else:
+            if _canon(name) == _canon(self._emergency_stop_value):
+                self._refresh_bind_buttons()
+                messagebox.showwarning(
+                    "Trùng phím",
+                    f"Phím {format_binding_label(name)} đang được dùng làm phím dừng khẩn cấp.",
+                )
+                return
             self._burst_hotkey_value = name
             self.config_data.burst_hotkey = name
             self.hotkeys.set_burst_hotkey(name)
@@ -1890,6 +1995,29 @@ class AutoClickerApp(ctk.CTk):
             self.profile_mgr.save_profile(self.profile_mgr.get_active_name(), cfg)
         except Exception:
             pass
+
+    def _on_emergency_stop(self) -> None:
+        # Stop engine immediately on the listener thread, then clean up recorder/UI on main thread.
+        self.engine.stop()
+        self._enqueue_ui(self._emergency_stop_all)
+
+    def _emergency_stop_all(self) -> None:
+        self.hotkeys.cancel_bind()
+        self.hotkeys.cancel_pick_location()
+        if self._binding_target is not None:
+            self._binding_target = None
+            self._refresh_bind_buttons()
+        if self.macro_recorder.is_recording:
+            self.macro_recorder.stop()
+        self.engine.stop()
+        self.countdown_overlay.hide()
+        self._update_start_button_label(False)
+        self._sync_mini_bar()
+        label = format_binding_label(self._emergency_stop_value)
+        self.lbl_status.configure(
+            text=f"● 🛑 Đã dừng khẩn cấp ({label})",
+            text_color=ACCENT_RED,
+        )
 
     def _on_hotkey_press(self) -> None:
         self._enqueue_ui(self._handle_hotkey_press_ui)
@@ -2081,6 +2209,8 @@ class AutoClickerApp(ctk.CTk):
             self._apply_config_to_ui()
             self.hotkeys.set_hotkey(self.config_data.hotkey)
             self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
+            self.hotkeys.set_emergency_stop_hotkey(self.config_data.emergency_stop_hotkey)
+            self.macro_recorder.set_emergency_stop_key(self.config_data.emergency_stop_hotkey)
             self._sync_mini_bar()
             self.lbl_status.configure(text=f"● Profile: {name}")
         except Exception as exc:
@@ -2096,6 +2226,8 @@ class AutoClickerApp(ctk.CTk):
         self._apply_config_to_ui()
         self.hotkeys.set_hotkey(self.config_data.hotkey)
         self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
+        self.hotkeys.set_emergency_stop_hotkey(self.config_data.emergency_stop_hotkey)
+        self.macro_recorder.set_emergency_stop_key(self.config_data.emergency_stop_hotkey)
         self.lbl_status.configure(text=f"● Profile #{index + 1}: {name}")
 
     def _save_current_profile(self) -> None:
@@ -2143,6 +2275,8 @@ class AutoClickerApp(ctk.CTk):
             self._apply_config_to_ui()
             self.hotkeys.set_hotkey(self.config_data.hotkey)
             self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
+            self.hotkeys.set_emergency_stop_hotkey(self.config_data.emergency_stop_hotkey)
+            self.macro_recorder.set_emergency_stop_key(self.config_data.emergency_stop_hotkey)
             self.lbl_status.configure(text=f"● Đã xóa '{cur}' → '{next_name}'")
         except Exception as exc:
             messagebox.showwarning("Profile", str(exc))
@@ -2182,6 +2316,8 @@ class AutoClickerApp(ctk.CTk):
             self._apply_config_to_ui()
             self.hotkeys.set_hotkey(self.config_data.hotkey)
             self.hotkeys.set_burst_hotkey(self.config_data.burst_hotkey)
+            self.hotkeys.set_emergency_stop_hotkey(self.config_data.emergency_stop_hotkey)
+            self.macro_recorder.set_emergency_stop_key(self.config_data.emergency_stop_hotkey)
             self.lbl_status.configure(text="● Đã nhập Preset JSON")
         except Exception as exc:
             messagebox.showerror("Lỗi tải Preset", str(exc))

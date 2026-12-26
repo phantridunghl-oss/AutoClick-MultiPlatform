@@ -173,11 +173,53 @@ class SingleTargetConfig:
         return self
 
 
+_MODIFIER_ALIASES = {
+    "CTRL_L": "CTRL",
+    "CTRL_R": "CTRL",
+    "CONTROL": "CTRL",
+    "ALT_L": "ALT",
+    "ALT_R": "ALT",
+    "ALT_GR": "ALT",
+    "SHIFT_L": "SHIFT",
+    "SHIFT_R": "SHIFT",
+    "CMD_L": "WIN",
+    "CMD_R": "WIN",
+    "CMD": "WIN",
+}
+_EMERGENCY_FALLBACKS = ("F8", "F7", "F10", "F11", "F12", "ESC")
+
+
+def _canon_key(name: str) -> str:
+    n = str(name or "").strip().upper().replace(" ", "")
+    if n.startswith("MOUSE") and n[5:].isdigit():
+        return n
+    return _MODIFIER_ALIASES.get(n, n)
+
+
+def is_valid_emergency_stop_hotkey(candidate: str, hotkey: str, burst_hotkey: str = "") -> bool:
+    cand = _canon_key(candidate)
+    if not cand:
+        return False
+    forbidden = {_canon_key(hotkey), _canon_key(burst_hotkey), "F9"}
+    forbidden.discard("")
+    return cand not in forbidden
+
+
+def resolve_emergency_stop_hotkey(candidate: str, hotkey: str, burst_hotkey: str = "") -> str:
+    if is_valid_emergency_stop_hotkey(candidate, hotkey, burst_hotkey):
+        return str(candidate).strip()
+    for fallback in _EMERGENCY_FALLBACKS:
+        if is_valid_emergency_stop_hotkey(fallback, hotkey, burst_hotkey):
+            return fallback
+    return "ESC"
+
+
 @dataclass
 class AppConfig:
     active_mode: str = ClickMode.BURST.value
     hotkey: str = "F6"
     burst_hotkey: str = ""
+    emergency_stop_hotkey: str = "F8"
     always_on_top: bool = True
     show_target_overlay: bool = True
     countdown_seconds: int = 0
@@ -191,6 +233,9 @@ class AppConfig:
 
     def normalize(self) -> "AppConfig":
         self.countdown_seconds = max(0, min(60, int(self.countdown_seconds)))
+        self.emergency_stop_hotkey = resolve_emergency_stop_hotkey(
+            self.emergency_stop_hotkey, self.hotkey, self.burst_hotkey
+        )
         self.burst.clamp()
         self.single.clamp()
         self.stop_condition.clamp()
@@ -225,6 +270,7 @@ class AppConfig:
             active_mode=data.get("active_mode", ClickMode.BURST.value),
             hotkey=str(data.get("hotkey", "F6") or "F6"),
             burst_hotkey=str(data.get("burst_hotkey", "") or ""),
+            emergency_stop_hotkey=str(data.get("emergency_stop_hotkey", "F8") or "F8"),
             always_on_top=bool(data.get("always_on_top", True)),
             show_target_overlay=bool(data.get("show_target_overlay", True)),
             countdown_seconds=int(data.get("countdown_seconds", 0) or 0),

@@ -32,6 +32,11 @@ SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+TOKEN_QUERY = 0x0008
+TokenElevation = 20
+ERROR_ACCESS_DENIED = 5
+
 VK_MAP = {
     "SPACE": 0x20,
     "ENTER": 0x0D,
@@ -128,6 +133,35 @@ if IS_WINDOWS:
 
     _WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_long)
 
+    _user32_le = ctypes.WinDLL("user32", use_last_error=True)
+    _kernel32_le = ctypes.WinDLL("kernel32", use_last_error=True)
+    _advapi32_le = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    _user32_le.GetForegroundWindow.argtypes = ()
+    _user32_le.GetForegroundWindow.restype = ctypes.c_void_p
+    _user32_le.GetWindowThreadProcessId.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong))
+    _user32_le.GetWindowThreadProcessId.restype = ctypes.c_ulong
+
+    _kernel32_le.GetCurrentProcess.argtypes = ()
+    _kernel32_le.GetCurrentProcess.restype = ctypes.c_void_p
+    _kernel32_le.GetCurrentProcessId.argtypes = ()
+    _kernel32_le.GetCurrentProcessId.restype = ctypes.c_ulong
+    _kernel32_le.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong)
+    _kernel32_le.OpenProcess.restype = ctypes.c_void_p
+    _kernel32_le.CloseHandle.argtypes = (ctypes.c_void_p,)
+    _kernel32_le.CloseHandle.restype = ctypes.c_int
+
+    _advapi32_le.OpenProcessToken.argtypes = (ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p))
+    _advapi32_le.OpenProcessToken.restype = ctypes.c_int
+    _advapi32_le.GetTokenInformation.argtypes = (
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong),
+    )
+    _advapi32_le.GetTokenInformation.restype = ctypes.c_int
+
     # Enable DPI awareness so coordinates match physical screen pixels
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -167,6 +201,76 @@ class Win32InputBackend:
         MouseButton.RIGHT.value: (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
         MouseButton.MIDDLE.value: (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
     }
+
+    def __init__(self) -> None:
+        self._self_elevated: Optional[bool] = None
+
+    def is_current_process_elevated(self) -> bool:
+        if not IS_WINDOWS:
+            return False
+        if self._self_elevated is not None:
+            return self._self_elevated
+        token = ctypes.c_void_p()
+        elevated = False
+        try:
+            h_self = _kernel32_le.GetCurrentProcess()
+            if _advapi32_le.OpenProcessToken(h_self, TOKEN_QUERY, ctypes.byref(token)):
+                try:
+                    elevation = ctypes.c_ulong(0)
+                    ret_len = ctypes.c_ulong(0)
+                    if _advapi32_le.GetTokenInformation(
+                        token,
+                        TokenElevation,
+                        ctypes.byref(elevation),
+                        ctypes.sizeof(elevation),
+                        ctypes.byref(ret_len),
+                    ):
+                        elevated = bool(elevation.value != 0)
+                finally:
+                    _kernel32_le.CloseHandle(token)
+        except Exception:
+            elevated = False
+        self._self_elevated = elevated
+        return elevated
+
+    def is_foreground_window_requires_admin(self) -> bool:
+        """Return True if foreground window belongs to an elevated process while we are not elevated."""
+        if not IS_WINDOWS or self.is_current_process_elevated():
+            return False
+        try:
+            hwnd = _user32_le.GetForegroundWindow()
+            if not hwnd:
+                return False
+            pid = ctypes.c_ulong(0)
+            _user32_le.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == 0 or pid.value == _kernel32_le.GetCurrentProcessId():
+                return False
+
+            h_proc = _kernel32_le.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid.value)
+            if not h_proc:
+                return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+            try:
+                token = ctypes.c_void_p()
+                if not _advapi32_le.OpenProcessToken(h_proc, TOKEN_QUERY, ctypes.byref(token)):
+                    return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+                try:
+                    elevation = ctypes.c_ulong(0)
+                    ret_len = ctypes.c_ulong(0)
+                    if not _advapi32_le.GetTokenInformation(
+                        token,
+                        TokenElevation,
+                        ctypes.byref(elevation),
+                        ctypes.sizeof(elevation),
+                        ctypes.byref(ret_len),
+                    ):
+                        return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+                    return bool(elevation.value != 0)
+                finally:
+                    _kernel32_le.CloseHandle(token)
+            finally:
+                _kernel32_le.CloseHandle(h_proc)
+        except Exception:
+            return False
 
     def get_cursor_pos(self) -> Tuple[int, int]:
         if not IS_WINDOWS:
