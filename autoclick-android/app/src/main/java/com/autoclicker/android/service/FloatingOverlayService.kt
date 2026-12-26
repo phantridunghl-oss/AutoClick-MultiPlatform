@@ -310,8 +310,26 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun updatePixelColorSwatchUi(r: Int, g: Int, b: Int) {
+    private fun showPickColorRequiredToast() {
+        Toast.makeText(
+            this,
+            "🎨 Chưa lấy màu mẫu! Mở ⚙ Cài đặt nhanh → 🎯 Lấy màu #1 trước khi quét Khớp màu.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun updatePixelColorSwatchUi(r: Int, g: Int, b: Int, hasColor: Boolean = true) {
         val density = resources.displayMetrics.density
+        if (!hasColor) {
+            viewQuickPixelSwatch?.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 6f * density
+                setColor(Color.TRANSPARENT)
+                setStroke((1f * density).toInt().coerceAtLeast(1), 0xFF64748B.toInt())
+            }
+            tvQuickPixelHex?.text = "Chưa lấy màu"
+            return
+        }
         viewQuickPixelSwatch?.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 6f * density
@@ -330,6 +348,12 @@ class FloatingOverlayService : Service() {
         }
         if (AutoClickAccessibilityService.instance == null) {
             Toast.makeText(this, "Vui lòng bật Dịch vụ Hỗ trợ (Accessibility) trước!", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pxCfg = (PresetRepository.activeConfig.pixelTrigger ?: PixelTriggerConfig()).normalized()
+        PresetRepository.activeConfig.pixelTrigger = pxCfg
+        if (pxCfg.mode == PixelTriggerMode.MATCH_COLOR && !pxCfg.hasSampleColor()) {
+            showPickColorRequiredToast()
             return
         }
         if (targetViews.isEmpty()) addNewTargetOverlay()
@@ -430,8 +454,9 @@ class FloatingOverlayService : Service() {
         px.targetG = rgb.second.coerceIn(0, 255)
         px.targetB = rgb.third.coerceIn(0, 255)
         px.colorConfigured = true
+        px.colorPicked = true
         PresetRepository.updateConfig(cfg, this)
-        updatePixelColorSwatchUi(px.targetR, px.targetG, px.targetB)
+        updatePixelColorSwatchUi(px.targetR, px.targetG, px.targetB, hasColor = true)
         Toast.makeText(
             this,
             "🎨 Đã lấy màu Tâm #1: ${formatHexColor(px.targetR, px.targetG, px.targetB)}",
@@ -459,6 +484,12 @@ class FloatingOverlayService : Service() {
         }
         val pxCfg = (PresetRepository.activeConfig.pixelTrigger ?: PixelTriggerConfig()).normalized()
         PresetRepository.activeConfig.pixelTrigger = pxCfg
+        if (pxCfg.mode == PixelTriggerMode.MATCH_COLOR && !pxCfg.hasSampleColor()) {
+            runCatching { projection.stop() }
+            runCatching { startForegroundNotification(includeMediaProjection = false) }
+            showPickColorRequiredToast()
+            return
+        }
         val myGen = ++pixelScanGeneration
 
         val scanner = PixelColorScanner(this, projection) {
@@ -498,6 +529,15 @@ class FloatingOverlayService : Service() {
                 val curCfg = PresetRepository.activeConfig.pixelTrigger ?: pxCfg
                 val curTarget = PresetRepository.activeConfig.targets.firstOrNull() ?: break
                 val curMode = curCfg.mode
+                if (curMode == PixelTriggerMode.MATCH_COLOR && !curCfg.hasSampleColor()) {
+                    mainHandler.post {
+                        if (pixelScanGeneration == myGen && isPixelScanning) {
+                            stopPixelColorTrigger()
+                            showPickColorRequiredToast()
+                        }
+                    }
+                    break
+                }
                 val curTol = curCfg.tolerance.coerceIn(0, 100)
                 val targetRgb = Triple(curCfg.targetR, curCfg.targetG, curCfg.targetB)
 
@@ -1119,7 +1159,7 @@ class FloatingOverlayService : Service() {
 
         fun bindActiveConfigToPopup() {
             val cfg = PresetRepository.activeConfig
-            val px = (cfg.pixelTrigger ?: PixelTriggerConfig()).also { cfg.pixelTrigger = it }
+            val px = (cfg.pixelTrigger ?: PixelTriggerConfig()).normalized().also { cfg.pixelTrigger = it }
             updateProfileChipHighlights(PresetRepository.activeProfileIndex)
             etCount.setText(cfg.burst.count.toString())
             etDelay.setText(cfg.burst.delayMs.toString())
@@ -1128,7 +1168,7 @@ class FloatingOverlayService : Service() {
             updatePixelModeChips(px.mode)
             updatePixelActionChips(px.triggerBurst)
             etPixelTolerance.setText(px.tolerance.toString())
-            updatePixelColorSwatchUi(px.targetR, px.targetG, px.targetB)
+            updatePixelColorSwatchUi(px.targetR, px.targetG, px.targetB, px.hasSampleColor())
         }
 
         bindActiveConfigToPopup()
@@ -1178,7 +1218,6 @@ class FloatingOverlayService : Service() {
             px.mode = selectedPixelMode
             px.triggerBurst = selectedPixelBurst
             px.tolerance = (etPixelTolerance.text.toString().toIntOrNull() ?: px.tolerance).coerceIn(0, 100)
-            px.colorConfigured = true
             PresetRepository.updateConfig(cfg, this)
             updateBurstBadge()
             if (closeAfter) {
@@ -1251,6 +1290,10 @@ class FloatingOverlayService : Service() {
             setQuickPopupFocusable(false, null)
             updatePixelModeChips(PixelTriggerMode.MATCH_COLOR)
             applyNow(false)
+            if (isPixelScanning && !(PresetRepository.activeConfig.pixelTrigger?.hasSampleColor() == true)) {
+                stopPixelColorTrigger()
+                showPickColorRequiredToast()
+            }
         }
         btnPixelActionTap.setOnClickListener {
             setQuickPopupFocusable(false, null)
