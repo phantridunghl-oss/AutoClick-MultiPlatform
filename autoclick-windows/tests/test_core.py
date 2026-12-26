@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from core.engine import ClickEngine
+from core.hotkey_manager import HotkeyManager
 from core.macro_recorder import MacroRecorder
 from core.models import (
     ActionType,
@@ -19,6 +20,7 @@ from core.models import (
     StopConditionType,
     TargetPoint,
     WindowLockConfig,
+    is_valid_emergency_stop_hotkey,
 )
 from core.pixel_scanner import rgb_changed, rgb_matches
 from core.profiles import ProfileManager
@@ -287,11 +289,12 @@ class TestAutoClickerCore(unittest.TestCase):
             self.assertNotIn("Raid Farm", reloaded.list_names())
 
     def test_updater_version_comparison(self):
-        self.assertEqual(APP_VERSION, "1.4.2")
+        self.assertEqual(APP_VERSION, "1.4.3")
+        self.assertTrue(is_newer_version("v1.4.3", "1.4.2"))
         self.assertTrue(is_newer_version("v1.4.2", "1.4.1"))
         self.assertTrue(is_newer_version("v1.4.1", "1.4.0"))
         self.assertTrue(is_newer_version("v2.0.0", "1.4.0"))
-        self.assertFalse(is_newer_version("v1.4.2", "1.4.2"))
+        self.assertFalse(is_newer_version("v1.4.3", "1.4.3"))
         self.assertFalse(is_newer_version("v1.3.0", "1.4.0"))
 
     def test_stop_non_blocking_and_rejects_start_while_worker_alive(self):
@@ -482,6 +485,176 @@ class TestAutoClickerCore(unittest.TestCase):
         self.assertFalse(engine.has_live_worker)
         self.assertEqual(engine.total_clicks, 0)
         self.assertTrue(any("hãy chạy app bằng quyền admin" in w for w in warnings))
+
+    def test_uipi_admin_warning_pre_run_non_blocking_and_non_repeating(self):
+        class AdminBackend(MockBackend):
+            def __init__(self):
+                super().__init__()
+                self.checks = 0
+
+            def is_foreground_window_requires_admin(self) -> bool:
+                self.checks += 1
+                return True
+
+        warnings = []
+        states = []
+        backend = AdminBackend()
+        engine = ClickEngine(
+            backend=backend,
+            on_state_change=lambda running, text: states.append((running, text)),
+            on_input_blocked=lambda msg: warnings.append(msg),
+        )
+        cfg = AppConfig(
+            active_mode=ClickMode.SINGLE.value,
+            single=SingleTargetConfig(use_current_pos=True, interval_ms=0),
+            stop_condition=StopCondition(mode=StopConditionType.MAX_CLICKS.value, max_clicks=10),
+        )
+        self.assertTrue(engine.start(cfg))
+        deadline = time.perf_counter() + 2.0
+        while engine.has_live_worker and time.perf_counter() < deadline:
+            time.sleep(0.01)
+
+        expected_msg = "Cửa sổ này chạy quyền admin, hãy chạy AutoClick bằng quyền admin"
+        self.assertEqual(warnings, [expected_msg])
+        self.assertEqual(len(backend.events), 10)
+        self.assertEqual(engine.total_clicks, 10)
+        self.assertTrue(states)
+        self.assertFalse(states[-1][0])
+        self.assertIn(expected_msg, states[-1][1])
+
+    def test_uipi_admin_check_throttled_and_detects_mid_run_switch(self):
+        # Part A: default 1.0s throttle prevents checking on every click
+        class CountingBackend(MockBackend):
+            def __init__(self):
+                super().__init__()
+                self.checks = 0
+                self.requires_admin = False
+
+            def is_foreground_window_requires_admin(self) -> bool:
+                self.checks += 1
+                return self.requires_admin
+
+        backend_a = CountingBackend()
+        engine_a = ClickEngine(backend=backend_a)
+        cfg_a = AppConfig(
+            active_mode=ClickMode.SINGLE.value,
+            single=SingleTargetConfig(use_current_pos=True, interval_ms=0),
+            stop_condition=StopCondition(mode=StopConditionType.MAX_CLICKS.value, max_clicks=30),
+        )
+        self.assertTrue(engine_a.start(cfg_a))
+        deadline = time.perf_counter() + 2.0
+        while engine_a.has_live_worker and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(backend_a.events), 30)
+        self.assertLessEqual(backend_a.checks, 2)
+
+        # Part B: switching foreground window to Admin mid-run triggers warning once without blocking
+        warnings = []
+        backend_b = CountingBackend()
+        engine_b = ClickEngine(backend=backend_b, on_input_blocked=lambda msg: warnings.append(msg))
+        engine_b.UIPI_CHECK_INTERVAL_SEC = 0.03
+        cfg_b = AppConfig(
+            active_mode=ClickMode.SINGLE.value,
+            single=SingleTargetConfig(use_current_pos=True, interval_ms=15),
+            stop_condition=StopCondition(mode=StopConditionType.MAX_CLICKS.value, max_clicks=12),
+        )
+        self.assertTrue(engine_b.start(cfg_b))
+        time.sleep(0.04)
+        backend_b.requires_admin = True
+        deadline = time.perf_counter() + 2.0
+        while engine_b.has_live_worker and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(backend_b.events), 12)
+        self.assertEqual(warnings, [ClickEngine.ADMIN_REQUIRED_MSG])
+
+    def test_emergency_stop_hotkey_model_compat_and_validation(self):
+        # Default and roundtrip
+        cfg_default = AppConfig()
+        self.assertEqual(cfg_default.emergency_stop_hotkey, "F8")
+        cfg_custom = AppConfig(emergency_stop_hotkey="F7")
+        self.assertEqual(AppConfig.from_dict(cfg_custom.to_dict()).emergency_stop_hotkey, "F7")
+
+        # Legacy JSON without emergency_stop_hotkey defaults to F8
+        legacy = {"active_mode": "single", "hotkey": "F6"}
+        self.assertEqual(AppConfig.from_dict(legacy).emergency_stop_hotkey, "F8")
+
+        # Legacy JSON whose Start hotkey is already F8 gets resolved to a non-conflicting fallback
+        legacy_conflict = {"active_mode": "single", "hotkey": "F8"}
+        resolved = AppConfig.from_dict(legacy_conflict).emergency_stop_hotkey
+        self.assertNotIn(resolved.upper(), ("F8", "F9"))
+        self.assertTrue(resolved)
+
+        # Validation rejects Start, Burst, and F9
+        self.assertFalse(is_valid_emergency_stop_hotkey("F6", "F6", "MOUSE4"))
+        self.assertFalse(is_valid_emergency_stop_hotkey("mouse4", "F6", "MOUSE4"))
+        self.assertFalse(is_valid_emergency_stop_hotkey("F9", "F6", "MOUSE4"))
+        self.assertFalse(is_valid_emergency_stop_hotkey("f9", "F6", ""))
+        self.assertFalse(is_valid_emergency_stop_hotkey("", "F6", ""))
+        self.assertTrue(is_valid_emergency_stop_hotkey("F8", "F6", "MOUSE4"))
+
+    def test_emergency_stop_hotkey_manager_and_stops_all(self):
+        class FakeKey:
+            def __init__(self, name: str):
+                self.name = name
+                self.char = None
+
+        events = []
+        backend = MockBackend()
+        engine = ClickEngine(backend=backend)
+        rec = MacroRecorder(stop_key="F9", emergency_stop_key="F8")
+        rec._recording = True
+        rec._last_event_ts = time.perf_counter()
+
+        def _emergency_stop():
+            events.append("emergency")
+            engine.stop()
+            rec.stop()
+
+        hm = HotkeyManager(
+            hotkey="F6",
+            burst_hotkey="F7",
+            emergency_stop_hotkey="F8",
+            on_trigger_press=lambda: events.append("trigger"),
+            on_burst_press=lambda: events.append("burst"),
+            on_emergency_stop=_emergency_stop,
+        )
+
+        # Start engine in infinite mode and press F8 even while trigger hotkey is held
+        cfg = AppConfig(
+            active_mode=ClickMode.SINGLE.value,
+            single=SingleTargetConfig(use_current_pos=True, interval_ms=5),
+            stop_condition=StopCondition(mode=StopConditionType.INFINITE.value),
+        )
+        self.assertTrue(engine.start(cfg))
+        self.assertTrue(engine.is_running)
+
+        hm._is_pressed = True
+        hm._handle_key_press(FakeKey("f8"))
+
+        self.assertEqual(events, ["emergency"])
+        deadline = time.perf_counter() + 1.0
+        while engine.has_live_worker and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(engine.is_running)
+        self.assertFalse(engine.has_live_worker)
+        self.assertFalse(rec.is_recording)
+
+        # Pressing F8 again never starts anything
+        hm._handle_key_press(FakeKey("f8"))
+        self.assertEqual(events, ["emergency", "emergency"])
+        self.assertFalse(engine.is_running)
+        self.assertFalse(engine.has_live_worker)
+
+        # MacroRecorder stops on emergency_stop_key without recording F8 itself
+        rec2 = MacroRecorder(stop_key="F9", emergency_stop_key="F8")
+        rec2._recording = True
+        rec2._last_event_ts = time.perf_counter()
+        rec2._on_key_press(FakeKey("f8"))
+        deadline = time.perf_counter() + 1.0
+        while rec2.is_recording and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(rec2.is_recording)
+        self.assertEqual(rec2.steps, [])
 
 
 class BindingTests(unittest.TestCase):

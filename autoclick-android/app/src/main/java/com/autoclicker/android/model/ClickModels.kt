@@ -29,14 +29,26 @@ data class PixelTriggerConfig(
     var enabled: Boolean = false,
     var x: Int = 540,
     var y: Int = 1000,
-    var targetR: Int = 6,
-    var targetG: Int = 182,
-    var targetB: Int = 212,
+    var targetR: Int = DEFAULT_TARGET_R,
+    var targetG: Int = DEFAULT_TARGET_G,
+    var targetB: Int = DEFAULT_TARGET_B,
     var tolerance: Int = 15,
     var mode: PixelTriggerMode = PixelTriggerMode.COLOR_CHANGED,
     var triggerBurst: Boolean = false,
-    var colorConfigured: Boolean = false
+    var colorConfigured: Boolean = false,
+    var colorPicked: Boolean = false
 ) {
+    companion object {
+        const val DEFAULT_TARGET_R = 6
+        const val DEFAULT_TARGET_G = 182
+        const val DEFAULT_TARGET_B = 212
+    }
+
+    fun isDefaultCyan(): Boolean =
+        targetR == DEFAULT_TARGET_R && targetG == DEFAULT_TARGET_G && targetB == DEFAULT_TARGET_B
+
+    fun hasSampleColor(): Boolean = colorPicked || !isDefaultCyan()
+
     fun normalized(): PixelTriggerConfig {
         x = x.coerceAtLeast(0)
         y = y.coerceAtLeast(0)
@@ -46,13 +58,11 @@ data class PixelTriggerConfig(
         tolerance = tolerance.coerceIn(0, 100)
         @Suppress("USELESS_ELVIS")
         mode = mode ?: PixelTriggerMode.COLOR_CHANGED
-        if (!colorConfigured &&
-            mode == PixelTriggerMode.MATCH_COLOR &&
-            targetR == 6 &&
-            targetG == 182 &&
-            targetB == 212
-        ) {
-            mode = PixelTriggerMode.COLOR_CHANGED
+        if (!isDefaultCyan()) {
+            colorPicked = true
+            colorConfigured = true
+        } else if (!colorPicked) {
+            colorConfigured = false
         }
         return this
     }

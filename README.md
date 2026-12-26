@@ -41,8 +41,12 @@ Dự án ứng dụng Auto Click đa nền tảng hiệu năng cao, độ trễ 
 - **Quét màu điểm ảnh (Pixel Color Trigger):**
   - Hỗ trợ 2 chế độ: **Đổi màu** (`COLOR_CHANGED`, mặc định) và **Khớp màu** (`MATCH_COLOR`, chỉ kích hoạt theo cạnh lên khi chuyển từ không khớp sang khớp).
   - Tùy chỉnh độ sai lệch `±RGB`, chọn hành động **Chạm 1 lần** hoặc **Burst**.
-  - **Android:** Cấu hình trực tiếp trong popup **Cài đặt nhanh (⚙)** và nút **🎯 Lấy màu #1** tại Tâm #1 (khi đang quét, Tâm #1 tự chuyển thành vòng rỗng trong suốt ở giữa và xuyên chạm để không đọc nhầm marker hoặc chặn cú chạm).
+  - **Android:** Cấu hình trực tiếp trong popup **Cài đặt nhanh (⚙)** và nút **🎯 Lấy màu #1** tại Tâm #1 (khi đang quét, Tâm #1 tự chuyển thành vòng rỗng trong suốt ở giữa và xuyên chạm để không đọc nhầm marker hoặc chặn cú chạm). Chế độ **Khớp màu** yêu cầu phải lấy màu mẫu bằng **🎯 Lấy màu #1** trước khi bắt đầu quét.
   - **Windows:** Tab **🎨 Màu** dùng `mss` quét 1×1 pixel trên luồng riêng.
+- **Phím dừng khẩn cấp (Windows):**
+  - Mặc định `F8`, đổi được trong tab **⚙ Cài đặt** và lưu theo profile (không cho trùng phím Start, phím Burst hay `F9`).
+  - Nhấn là dừng ngay mọi tác vụ: click, burst, giữ phím (Hold-to-Auto), quét màu, đếm ngược, ghi macro. Chỉ dừng, không bao giờ bật.
+  - **Lưu ý quyền Admin (Windows):** Hook bàn phím của app thường **không nhận được phím** (bao gồm phím dừng khẩn cấp) khi cửa sổ chạy quyền Admin đang focus. Đồng thời Windows UIPI chặn input gửi sang cửa sổ Admin (app tự kiểm tra mức quyền tiến trình foreground và hiện cảnh báo không chặn luồng click — hãy chạy AutoClick bằng quyền Admin nếu cần thao tác trên cửa sổ Admin).
 - **Ghi Macro trực tiếp (Live Macro Recorder):**
   - **Windows:** Bấm **🔴 Ghi (F9)** để ghi lại click, kéo thả (swipe) và phím bấm theo đúng thời gian chờ; tự động bỏ qua click nằm trong cửa sổ của app. Bấm `F9` để dừng.
   - **Android:** Bấm **🔴** trên thanh nổi để ghi chạm đơn (`SINGLE_CLICK`), chạm giữ từ `500ms` trở lên (`LONG_PRESS`) và vuốt (`SWIPE`). Khi bấm **Xong**, ứng dụng sẽ hỏi xác nhận **Thay thế** hay **Nối thêm** nếu kịch bản cũ đang có điểm.
