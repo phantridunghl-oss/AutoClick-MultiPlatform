@@ -42,7 +42,7 @@ ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
 ctk.set_widget_scaling(1.0)
 
-# Compact Gaming Widget Cyber-Minimalist Palette (v1.4.1)
+# Compact Gaming Widget Cyber-Minimalist Palette (v1.4.2)
 BG_MAIN = "#090D16"
 BG_CARD = "#111827"
 BG_INPUT = "#0B1120"
@@ -396,7 +396,7 @@ class TargetEditorDialog(ctk.CTkToplevel):
 
 
 class AutoClickerApp(ctk.CTk):
-    """Compact Gaming Widget Windows AutoClicker v1.4.1 (430x470)."""
+    """Compact Gaming Widget Windows AutoClicker v1.4.2 (430x470)."""
 
     def __init__(self) -> None:
         super().__init__()

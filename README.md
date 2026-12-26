@@ -11,7 +11,9 @@ Dự án ứng dụng Auto Click đa nền tảng hiệu năng cao, độ trễ 
 │   ├── core/
 │   │   ├── models.py                 # Mô hình cấu hình & JSON Preset
 │   │   ├── win32_input.py            # Win32 SendInput độ trễ thấp + precise_sleep
-│   │   ├── engine.py                 # Burst, Single, Multi-Target, Anti-Detection
+│   │   ├── engine.py                 # Burst, Single, Multi-Target, Pixel Trigger, Anti-Detection
+│   │   ├── pixel_scanner.py          # Quét màu 1×1 pixel tốc độ cao (mss)
+│   │   ├── macro_recorder.py         # Ghi thao tác chuột/phím trực tiếp (F9 dừng)
 │   │   └── hotkey_manager.py         # Global hotkey (F1-F12, Mouse4/Mouse5) & Pick Location
 │   ├── ui/app.py                     # Giao diện Dark Mode, Always on Top, System Tray
 │   ├── tests/test_core.py            # Unit tests kiểm thử engine & preset
@@ -25,6 +27,7 @@ Dự án ứng dụng Auto Click đa nền tảng hiệu năng cao, độ trễ 
         ├── model/ClickModels.kt
         ├── data/PresetRepository.kt
         ├── service/AutoClickAccessibilityService.kt  # Hàng đợi GestureDescription tuần tự
+        ├── service/PixelColorScanner.kt              # Quét màu MediaProjection tối ưu bộ nhớ
         ├── service/FloatingOverlayService.kt         # Thanh nổi & tâm ngắm kéo thả
         └── ui/MainActivity.kt
 ```
@@ -35,9 +38,17 @@ Dự án ứng dụng Auto Click đa nền tảng hiệu năng cao, độ trễ 
   - **Windows:** Hỗ trợ *Press & Burst* (bấm `F6` / `Mouse4` / `Mouse5` 1 lần xả ngay N click) và *Hold to Auto* (giữ chạy, thả dừng).
   - **Android:** Nút Burst Trigger ngay trên thanh nổi, dùng hàng đợi `GestureDescription` tuần tự (`CompletableDeferred` + `GestureResultCallback`) tránh Android drop lệnh.
 - **Single Target & Multi-Target:** Hỗ trợ Click đơn, Double Click, Long Press, Swipe; mỗi điểm có độ trễ & số lần lặp riêng.
+- **Quét màu điểm ảnh (Pixel Color Trigger):**
+  - Hỗ trợ 2 chế độ: **Đổi màu** (`COLOR_CHANGED`, mặc định) và **Khớp màu** (`MATCH_COLOR`, chỉ kích hoạt theo cạnh lên khi chuyển từ không khớp sang khớp).
+  - Tùy chỉnh độ sai lệch `±RGB`, chọn hành động **Chạm 1 lần** hoặc **Burst**.
+  - **Android:** Cấu hình trực tiếp trong popup **Cài đặt nhanh (⚙)** và nút **🎯 Lấy màu #1** tại Tâm #1 (khi đang quét, Tâm #1 tự chuyển thành vòng rỗng trong suốt ở giữa và xuyên chạm để không đọc nhầm marker hoặc chặn cú chạm).
+  - **Windows:** Tab **🎨 Màu** dùng `mss` quét 1×1 pixel trên luồng riêng.
+- **Ghi Macro trực tiếp (Live Macro Recorder):**
+  - **Windows:** Bấm **🔴 Ghi (F9)** để ghi lại click, kéo thả (swipe) và phím bấm theo đúng thời gian chờ; tự động bỏ qua click nằm trong cửa sổ của app. Bấm `F9` để dừng.
+  - **Android:** Bấm **🔴** trên thanh nổi để ghi chạm đơn (`SINGLE_CLICK`), chạm giữ từ `500ms` trở lên (`LONG_PRESS`) và vuốt (`SWIPE`). Khi bấm **Xong**, ứng dụng sẽ hỏi xác nhận **Thay thế** hay **Nối thêm** nếu kịch bản cũ đang có điểm.
 - **Điều kiện dừng:** Vô hạn, sau `N` chu kỳ, hoặc sau `X` phút/giây.
-- **Anti-Detection:** Ngẫu nhiên hóa độ trễ (`± ms`) và tọa độ (`± px`).
-- **Preset JSON:** Lưu và tải nhanh kịch bản JSON trên cả hai nền tảng.
+- **Anti-Detection:** Ngẫu nhiên hóa độ trễ (`± ms`) và tọa độ (`± px`) xoay quanh điểm gốc (không trôi vị trí khi dùng chế độ con trỏ hiện tại).
+- **Preset JSON:** Lưu và tải nhanh kịch bản JSON trên cả hai nền tảng (tương thích ngược với file cũ).
 
 ## Build cục bộ
 

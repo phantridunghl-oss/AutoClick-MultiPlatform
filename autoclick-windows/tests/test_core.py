@@ -287,10 +287,11 @@ class TestAutoClickerCore(unittest.TestCase):
             self.assertNotIn("Raid Farm", reloaded.list_names())
 
     def test_updater_version_comparison(self):
-        self.assertEqual(APP_VERSION, "1.4.1")
+        self.assertEqual(APP_VERSION, "1.4.2")
+        self.assertTrue(is_newer_version("v1.4.2", "1.4.1"))
         self.assertTrue(is_newer_version("v1.4.1", "1.4.0"))
         self.assertTrue(is_newer_version("v2.0.0", "1.4.0"))
-        self.assertFalse(is_newer_version("v1.4.0", "1.4.0"))
+        self.assertFalse(is_newer_version("v1.4.2", "1.4.2"))
         self.assertFalse(is_newer_version("v1.3.0", "1.4.0"))
 
     def test_stop_non_blocking_and_rejects_start_while_worker_alive(self):
