@@ -287,11 +287,201 @@ class TestAutoClickerCore(unittest.TestCase):
             self.assertNotIn("Raid Farm", reloaded.list_names())
 
     def test_updater_version_comparison(self):
-        self.assertEqual(APP_VERSION, "1.4.1")
+        self.assertEqual(APP_VERSION, "1.4.2")
+        self.assertTrue(is_newer_version("v1.4.2", "1.4.1"))
         self.assertTrue(is_newer_version("v1.4.1", "1.4.0"))
         self.assertTrue(is_newer_version("v2.0.0", "1.4.0"))
-        self.assertFalse(is_newer_version("v1.4.0", "1.4.0"))
+        self.assertFalse(is_newer_version("v1.4.2", "1.4.2"))
         self.assertFalse(is_newer_version("v1.3.0", "1.4.0"))
+
+    def test_stop_non_blocking_and_rejects_start_while_worker_alive(self):
+        import threading
+
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockingBackend(MockBackend):
+            def click(self, button="left", pos=None):
+                entered.set()
+                release.wait(timeout=2.0)
+                self.events.append(("click", button, pos))
+                return True
+
+        backend = BlockingBackend()
+        engine = ClickEngine(backend=backend)
+        cfg = AppConfig(
+            active_mode=ClickMode.SINGLE.value,
+            single=SingleTargetConfig(use_current_pos=True, interval_ms=0),
+        )
+        self.assertTrue(engine.start(cfg))
+        self.assertTrue(entered.wait(timeout=1.0))
+
+        t0 = time.perf_counter()
+        engine.stop()
+        elapsed = time.perf_counter() - t0
+        self.assertLess(elapsed, 0.25)
+        self.assertTrue(engine.has_live_worker)
+        self.assertFalse(engine.start(cfg))
+        self.assertFalse(engine.trigger_burst(cfg))
+        self.assertFalse(engine.start_pixel_trigger(cfg))
+        self.assertFalse(engine.start_hold_burst(cfg))
+
+        release.set()
+        deadline = time.perf_counter() + 1.0
+        while engine.has_live_worker and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(engine.has_live_worker)
+        self.assertTrue(engine.start(cfg))
+        engine.stop(wait=True, timeout=1.0)
+
+    def test_anti_detection_current_pos_no_drift(self):
+        class CursorTrackingBackend(MockBackend):
+            def __init__(self, start_pos):
+                super().__init__()
+                self.cursor_pos = start_pos
+
+            def get_cursor_pos(self):
+                return self.cursor_pos
+
+            def click(self, button="left", pos=None):
+                if pos is not None:
+                    self.cursor_pos = pos
+                self.events.append(("click", button, self.cursor_pos))
+                return True
+
+        # Single mode (use_current_pos=True)
+        single_backend = CursorTrackingBackend((500, 500))
+        single_engine = ClickEngine(backend=single_backend)
+        single_cfg = AppConfig(
+            active_mode=ClickMode.SINGLE.value,
+            single=SingleTargetConfig(use_current_pos=True, interval_ms=0),
+            anti_detection=AntiDetectionConfig(enabled=True, time_jitter_ms=0, pos_jitter_px=5),
+            stop_condition=StopCondition(mode=StopConditionType.MAX_CLICKS.value, max_clicks=40),
+        )
+        self.assertTrue(single_engine.start(single_cfg))
+        deadline = time.perf_counter() + 2.0
+        while single_engine.has_live_worker and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(single_backend.events), 40)
+        for _, _, (x, y) in single_backend.events:
+            self.assertTrue(495 <= x <= 505, f"Single X drifted to {x}")
+            self.assertTrue(495 <= y <= 505, f"Single Y drifted to {y}")
+
+        # Burst mode (use_fixed_pos=False)
+        burst_backend = CursorTrackingBackend((500, 500))
+        burst_engine = ClickEngine(backend=burst_backend)
+        burst_cfg = AppConfig(
+            active_mode=ClickMode.BURST.value,
+            burst=BurstConfig(count=40, delay_ms=0, use_fixed_pos=False),
+            anti_detection=AntiDetectionConfig(enabled=True, time_jitter_ms=0, pos_jitter_px=5),
+        )
+        self.assertTrue(burst_engine.trigger_burst(burst_cfg))
+        deadline = time.perf_counter() + 2.0
+        while burst_engine.has_live_worker and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(burst_backend.events), 40)
+        for _, _, (x, y) in burst_backend.events:
+            self.assertTrue(495 <= x <= 505, f"Burst X drifted to {x}")
+            self.assertTrue(495 <= y <= 505, f"Burst Y drifted to {y}")
+
+    def test_pixel_match_color_rising_edge_only(self):
+        # Case 1: non-match -> match -> match -> non-match -> match -> match => exactly 2 triggers
+        backend1 = MockBackend()
+        scanner1 = MockPixelScanner(
+            [
+                (0, 0, 0),
+                (6, 182, 212),
+                (6, 182, 212),
+                (6, 182, 212),
+                (0, 0, 0),
+                (6, 182, 212),
+                (6, 182, 212),
+            ]
+        )
+        engine1 = ClickEngine(backend=backend1, pixel_scanner=scanner1)
+        cfg1 = AppConfig(
+            pixel_trigger=PixelTriggerConfig(
+                enabled=True,
+                x=300,
+                y=400,
+                target_r=6,
+                target_g=182,
+                target_b=212,
+                tolerance=15,
+                mode=PixelTriggerMode.MATCH_COLOR.value,
+                action_mode="click",
+                poll_interval_ms=10,
+            ),
+            stop_condition=StopCondition(mode=StopConditionType.INFINITE.value),
+        )
+        self.assertTrue(engine1.start_pixel_trigger(cfg1))
+        time.sleep(0.45)
+        engine1.stop(wait=True, timeout=1.0)
+        self.assertEqual(len(backend1.events), 2)
+
+        # Case 2: already matching from start => 0 triggers
+        backend2 = MockBackend()
+        scanner2 = MockPixelScanner([(6, 182, 212), (6, 182, 212), (6, 182, 212)])
+        engine2 = ClickEngine(backend=backend2, pixel_scanner=scanner2)
+        self.assertTrue(engine2.start_pixel_trigger(cfg1))
+        time.sleep(0.25)
+        engine2.stop(wait=True, timeout=1.0)
+        self.assertEqual(len(backend2.events), 0)
+
+    def test_macro_recorder_ignores_app_window_clicks(self):
+        rec = MacroRecorder(should_ignore_point=lambda x, y: 0 <= x <= 430 and 0 <= y <= 470)
+        rec._recording = True
+        rec._last_event_ts = time.perf_counter()
+
+        # Inside app window -> ignored
+        rec._on_click(100, 100, "left", True)
+        rec._on_click(100, 100, "left", False)
+        # Outside app window -> recorded
+        rec._on_click(800, 600, "left", True)
+        rec._on_click(800, 600, "left", False)
+
+        steps = rec.steps
+        self.assertEqual(len(steps), 1)
+        self.assertEqual((steps[0].x, steps[0].y), (800, 600))
+
+    def test_send_input_blocked_does_not_increment_clicks_and_warns_admin(self):
+        class BlockedBackend(MockBackend):
+            def click(self, button="left", pos=None):
+                return False
+
+            def click_batch(self, count, button="left", pos=None):
+                return 0
+
+        warnings = []
+        backend = BlockedBackend()
+        engine = ClickEngine(backend=backend, on_input_blocked=lambda msg: warnings.append(msg))
+
+        # Single mode
+        single_cfg = AppConfig(
+            active_mode=ClickMode.SINGLE.value,
+            single=SingleTargetConfig(use_current_pos=True, interval_ms=0),
+            stop_condition=StopCondition(mode=StopConditionType.CYCLES.value, max_cycles=3),
+        )
+        self.assertTrue(engine.start(single_cfg))
+        deadline = time.perf_counter() + 1.0
+        while engine.has_live_worker and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(engine.total_clicks, 0)
+        self.assertTrue(any("hãy chạy app bằng quyền admin" in w for w in warnings))
+
+        # Burst batched mode must break cleanly without infinite loop
+        warnings.clear()
+        burst_cfg = AppConfig(
+            active_mode=ClickMode.BURST.value,
+            burst=BurstConfig(count=20, delay_ms=0),
+        )
+        self.assertTrue(engine.trigger_burst(burst_cfg))
+        deadline = time.perf_counter() + 1.0
+        while engine.has_live_worker and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(engine.has_live_worker)
+        self.assertEqual(engine.total_clicks, 0)
+        self.assertTrue(any("hãy chạy app bằng quyền admin" in w for w in warnings))
 
 
 class BindingTests(unittest.TestCase):

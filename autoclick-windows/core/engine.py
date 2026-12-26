@@ -22,6 +22,8 @@ from .win32_input import Win32InputBackend, precise_sleep
 class ClickEngine:
     """Zero-Lag multi-mode AutoClick engine with Batched Burst, Pixel Color Trigger, Countdown & Window Lock."""
 
+    INPUT_BLOCKED_MSG = "Input bị chặn — hãy chạy app bằng quyền admin"
+
     def __init__(
         self,
         backend: Optional[Win32InputBackend] = None,
@@ -30,6 +32,7 @@ class ClickEngine:
         on_stats_update: Optional[Callable[[int, int], None]] = None,
         on_burst_progress: Optional[Callable[[int, int], None]] = None,
         on_countdown: Optional[Callable[[int], None]] = None,
+        on_input_blocked: Optional[Callable[[str], None]] = None,
     ) -> None:
         self.backend = backend or Win32InputBackend()
         self.pixel_scanner = pixel_scanner or PixelScanner()
@@ -37,17 +40,24 @@ class ClickEngine:
         self.on_stats_update = on_stats_update
         self.on_burst_progress = on_burst_progress
         self.on_countdown = on_countdown
+        self.on_input_blocked = on_input_blocked
 
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._worker: Optional[threading.Thread] = None
         self._running = False
+        self._blocked_notified = False
         self._total_clicks = 0
         self._completed_cycles = 0
 
     @property
     def is_running(self) -> bool:
         return self._running
+
+    @property
+    def has_live_worker(self) -> bool:
+        worker = self._worker
+        return worker is not None and worker.is_alive()
 
     @property
     def total_clicks(self) -> int:
@@ -85,6 +95,16 @@ class ClickEngine:
                 self.on_countdown(seconds_left)
             except Exception:
                 pass
+
+    def _handle_input_blocked(self) -> None:
+        if not self._blocked_notified:
+            self._blocked_notified = True
+            self._emit_state(self._running, f"⚠ {self.INPUT_BLOCKED_MSG}")
+            if self.on_input_blocked:
+                try:
+                    self.on_input_blocked(self.INPUT_BLOCKED_MSG)
+                except Exception:
+                    pass
 
     def _run_countdown(self, seconds: int) -> bool:
         """Run an interruptible countdown before executing. Returns False if stopped."""
@@ -170,11 +190,11 @@ class ClickEngine:
         swipe_duration_ms: int = 250,
         key_name: str = "Space",
         scroll_amount: int = 3,
-    ) -> None:
+    ) -> bool:
         if action == ActionType.DOUBLE_CLICK.value:
-            self.backend.double_click(button=button, pos=pos)
+            res = self.backend.double_click(button=button, pos=pos)
         elif action == ActionType.LONG_PRESS.value:
-            self.backend.long_press(
+            res = self.backend.long_press(
                 button=button,
                 pos=pos,
                 hold_ms=hold_ms,
@@ -182,7 +202,7 @@ class ClickEngine:
             )
         elif action == ActionType.SWIPE.value and swipe_end is not None:
             start = pos if pos is not None else self.backend.get_cursor_pos()
-            self.backend.swipe(
+            res = self.backend.swipe(
                 start_pos=start,
                 end_pos=swipe_end,
                 duration_ms=swipe_duration_ms,
@@ -190,22 +210,28 @@ class ClickEngine:
                 stop_checker=self._stop_event.is_set,
             )
         elif action == ActionType.KEY_PRESS.value:
-            self.backend.key_press(key_name=key_name)
+            res = self.backend.key_press(key_name=key_name)
         elif action == ActionType.SCROLL_UP.value:
-            self.backend.scroll(direction="up", amount=scroll_amount, pos=pos)
+            res = self.backend.scroll(direction="up", amount=scroll_amount, pos=pos)
         elif action == ActionType.SCROLL_DOWN.value:
-            self.backend.scroll(direction="down", amount=scroll_amount, pos=pos)
+            res = self.backend.scroll(direction="down", amount=scroll_amount, pos=pos)
         else:
-            self.backend.click(button=button, pos=pos)
+            res = self.backend.click(button=button, pos=pos)
+
+        if res is False:
+            self._handle_input_blocked()
+            return False
 
         self._total_clicks += 1
+        return True
 
     def trigger_burst(self, config: AppConfig, skip_countdown: bool = False) -> bool:
         """Fire a one-shot Burst sequence of N clicks (batched SendInput for 0-5ms) and stop."""
         with self._lock:
-            if self._running:
+            if self._running or self.has_live_worker:
                 return False
             self._stop_event.clear()
+            self._blocked_notified = False
             self._total_clicks = 0
             self._completed_cycles = 0
             self._running = True
@@ -225,9 +251,10 @@ class ClickEngine:
             return self.trigger_burst(config)
 
         with self._lock:
-            if self._running:
+            if self._running or self.has_live_worker:
                 return False
             self._stop_event.clear()
+            self._blocked_notified = False
             self._total_clicks = 0
             self._completed_cycles = 0
             self._running = True
@@ -248,9 +275,10 @@ class ClickEngine:
     def start_pixel_trigger(self, config: AppConfig) -> bool:
         """Start background Pixel Color Trigger watcher using mss 1x1 capture."""
         with self._lock:
-            if self._running:
+            if self._running or self.has_live_worker:
                 return False
             self._stop_event.clear()
+            self._blocked_notified = False
             self._total_clicks = 0
             self._completed_cycles = 0
             self._running = True
@@ -266,9 +294,10 @@ class ClickEngine:
     def start_hold_burst(self, config: AppConfig) -> bool:
         """Continuous high-speed burst loop while trigger key/button is held."""
         with self._lock:
-            if self._running:
+            if self._running or self.has_live_worker:
                 return False
             self._stop_event.clear()
+            self._blocked_notified = False
             self._total_clicks = 0
             self._completed_cycles = 0
             self._running = True
@@ -281,11 +310,13 @@ class ClickEngine:
             self._worker.start()
             return True
 
-    def stop(self) -> None:
-        self._stop_event.set()
-        worker = self._worker
-        if worker and worker.is_alive() and worker is not threading.current_thread():
-            worker.join(timeout=1.0)
+    def stop(self, wait: bool = False, timeout: float = 1.0) -> None:
+        with self._lock:
+            self._stop_event.set()
+            worker = self._worker
+            self._running = False
+        if wait and worker and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=timeout)
         self._emit_countdown(0)
         self._emit_burst_progress(0, 1)
         self._emit_state(False, "Đã dừng")
@@ -294,7 +325,13 @@ class ClickEngine:
         burst = config.burst
         anti = config.anti_detection
         count = max(1, min(10000, burst.count))
-        base_pos = (burst.fixed_x, burst.fixed_y) if burst.use_fixed_pos else None
+        # Anchor current cursor once at start so Anti-Detection jitter does not drift (W2)
+        if burst.use_fixed_pos:
+            base_pos: Optional[Tuple[int, int]] = (burst.fixed_x, burst.fixed_y)
+        elif anti.enabled and anti.pos_jitter_px > 0:
+            base_pos = self.backend.get_cursor_pos()
+        else:
+            base_pos = None
         batch_fn = getattr(self.backend, "click_batch", None)
         can_batch = (
             batch_fn is not None
@@ -314,6 +351,9 @@ class ClickEngine:
                     break
                 chunk = min(chunk_cap, count - done)
                 sent = batch_fn(chunk, button=burst.button, pos=base_pos)
+                if sent <= 0:
+                    self._handle_input_blocked()
+                    break
                 done += sent
                 self._total_clicks += sent
                 self._emit_stats()
@@ -348,7 +388,10 @@ class ClickEngine:
             self._completed_cycles = 1
             self._emit_stats()
         finally:
-            self._emit_state(False, f"Hoàn thành Burst ({self._total_clicks} clicks)")
+            if self._blocked_notified and self._total_clicks == 0:
+                self._emit_state(False, f"⚠ {self.INPUT_BLOCKED_MSG}")
+            else:
+                self._emit_state(False, f"Hoàn thành Burst ({self._total_clicks} clicks)")
 
     def _run_hold_burst_worker(self, config: AppConfig) -> None:
         burst = config.burst
@@ -363,12 +406,21 @@ class ClickEngine:
             and not anti.enabled
         )
         try:
-            base_pos = (burst.fixed_x, burst.fixed_y) if burst.use_fixed_pos else None
+            if burst.use_fixed_pos:
+                base_pos: Optional[Tuple[int, int]] = (burst.fixed_x, burst.fixed_y)
+            elif anti.enabled and anti.pos_jitter_px > 0:
+                base_pos = self.backend.get_cursor_pos()
+            else:
+                base_pos = None
             while not self._stop_event.is_set():
                 if not self._wait_for_target_window(config, resume_status):
                     break
                 if can_batch:
                     sent = batch_fn(4, button=burst.button, pos=base_pos)
+                    if sent <= 0:
+                        self._handle_input_blocked()
+                        precise_sleep(0.1, self._stop_event.is_set)
+                        continue
                     self._total_clicks += sent
                     self._emit_stats()
                     if burst.delay_ms > 0:
@@ -382,7 +434,10 @@ class ClickEngine:
                     precise_sleep(delay_s, self._stop_event.is_set)
             self._emit_stats()
         finally:
-            self._emit_state(False, f"Đã thả phím ({self._total_clicks} clicks)")
+            if self._blocked_notified and self._total_clicks == 0:
+                self._emit_state(False, f"⚠ {self.INPUT_BLOCKED_MSG}")
+            else:
+                self._emit_state(False, f"Đã thả phím ({self._total_clicks} clicks)")
 
     def _run_single_worker(self, config: AppConfig) -> None:
         single = config.single
@@ -394,7 +449,14 @@ class ClickEngine:
                 return
             start_time = time.perf_counter()
             self._emit_state(True, resume_status)
-            base_pos = None if single.use_current_pos else (single.x, single.y)
+            if single.use_current_pos:
+                base_pos: Optional[Tuple[int, int]] = (
+                    self.backend.get_cursor_pos()
+                    if (anti.enabled and anti.pos_jitter_px > 0)
+                    else None
+                )
+            else:
+                base_pos = (single.x, single.y)
             while not self._should_stop_condition(stop_cfg, self._completed_cycles, start_time):
                 if not self._wait_for_target_window(config, resume_status):
                     break
@@ -412,7 +474,10 @@ class ClickEngine:
                 precise_sleep(delay_s, self._stop_event.is_set)
             self._emit_stats()
         finally:
-            self._emit_state(False, f"Đã dừng ({self._total_clicks} clicks)")
+            if self._blocked_notified and self._total_clicks == 0:
+                self._emit_state(False, f"⚠ {self.INPUT_BLOCKED_MSG}")
+            else:
+                self._emit_state(False, f"Đã dừng ({self._total_clicks} clicks)")
 
     def _run_multi_worker(self, config: AppConfig) -> None:
         targets = list(config.targets)
@@ -437,7 +502,10 @@ class ClickEngine:
                 self._completed_cycles += 1
                 self._emit_stats()
         finally:
-            self._emit_state(False, f"Đã dừng ({self._completed_cycles} chu kỳ, {self._total_clicks} clicks)")
+            if self._blocked_notified and self._total_clicks == 0:
+                self._emit_state(False, f"⚠ {self.INPUT_BLOCKED_MSG}")
+            else:
+                self._emit_state(False, f"Đã dừng ({self._completed_cycles} chu kỳ, {self._total_clicks} clicks)")
 
     def _run_pixel_trigger_worker(self, config: AppConfig) -> None:
         px = config.pixel_trigger
@@ -450,6 +518,7 @@ class ClickEngine:
             start_time = time.perf_counter()
             self._emit_state(True, resume_status)
             baseline = self.pixel_scanner.grab_pixel(px.x, px.y)
+            was_matching = baseline is not None and rgb_matches(baseline, target_rgb, px.tolerance)
             if baseline is None:
                 baseline = target_rgb
 
@@ -459,11 +528,12 @@ class ClickEngine:
                     break
                 current = self.pixel_scanner.grab_pixel(px.x, px.y)
                 if current is not None:
-                    triggered = (
-                        rgb_changed(baseline, current, px.tolerance)
-                        if px.mode == PixelTriggerMode.COLOR_CHANGED.value
-                        else rgb_matches(current, target_rgb, px.tolerance)
-                    )
+                    if px.mode == PixelTriggerMode.COLOR_CHANGED.value:
+                        triggered = rgb_changed(baseline, current, px.tolerance)
+                    else:
+                        is_match = rgb_matches(current, target_rgb, px.tolerance)
+                        triggered = is_match and not was_matching
+                        was_matching = is_match
                     if triggered:
                         if px.action_mode == "burst":
                             self._execute_burst_sequence(config, resume_status)
@@ -481,7 +551,10 @@ class ClickEngine:
                         continue
                 precise_sleep(poll_sec, self._stop_event.is_set)
         finally:
-            self._emit_state(False, f"Đã dừng quét màu ({self._total_clicks} clicks)")
+            if self._blocked_notified and self._total_clicks == 0:
+                self._emit_state(False, f"⚠ {self.INPUT_BLOCKED_MSG}")
+            else:
+                self._emit_state(False, f"Đã dừng quét màu ({self._total_clicks} clicks)")
 
     def _execute_target_point(
         self,

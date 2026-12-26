@@ -26,13 +26,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
 class AutoClickAccessibilityService : AccessibilityService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val stateLock = Any()
+    private val pathLock = Any()
+    private val runGeneration = AtomicLong(0L)
+    @Volatile
+    private var activeGeneration: Long = 0L
     private var executionJob: Job? = null
+    private var singleTapJob: Job? = null
 
     // Zero-Lag reusable Path & cached StrokeDescription to minimize GC churn during long runs
     private val reusablePath = Path()
@@ -91,7 +98,10 @@ class AutoClickAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private fun isCurrentGeneration(gen: Long): Boolean = activeGeneration == gen
+
     private suspend fun runCountdownIfNeeded(
+        myGen: Long,
         seconds: Int,
         onCountdownTick: ((Int) -> Unit)?
     ): Boolean {
@@ -99,13 +109,21 @@ class AutoClickAccessibilityService : AccessibilityService() {
         if (sec <= 0) return true
         try {
             for (remaining in sec downTo 1) {
-                if (!isRunning) return false
-                onCountdownTick?.let { cb -> mainHandler.post { cb(remaining) } }
+                if (!isRunning || !isCurrentGeneration(myGen)) return false
+                onCountdownTick?.let { cb ->
+                    mainHandler.post {
+                        if (isCurrentGeneration(myGen)) cb(remaining)
+                    }
+                }
                 delay(1000L)
             }
-            return isRunning
+            return isRunning && isCurrentGeneration(myGen)
         } finally {
-            onCountdownTick?.let { cb -> mainHandler.post { cb(0) } }
+            onCountdownTick?.let { cb ->
+                mainHandler.post {
+                    if (isCurrentGeneration(myGen)) cb(0)
+                }
+            }
         }
     }
 
@@ -114,27 +132,41 @@ class AutoClickAccessibilityService : AccessibilityService() {
         onCountdownTick: ((Int) -> Unit)? = null,
         onStateChanged: (Boolean) -> Unit
     ) {
-        if (isRunning) return
         val targets = config.targets.map { it.copy().normalized() }
         if (targets.isEmpty()) return
 
-        isRunning = true
-        notifyState(onStateChanged, true)
+        val myGen: Long
+        synchronized(stateLock) {
+            if (isRunning) return
+            myGen = runGeneration.incrementAndGet()
+            activeGeneration = myGen
+            isRunning = true
+        }
+        notifyState(onStateChanged, true, myGen)
 
-        executionJob = scope.launch {
+        val job = scope.launch {
             try {
-                if (!runCountdownIfNeeded(config.countdownSeconds, onCountdownTick)) {
+                if (!runCountdownIfNeeded(myGen, config.countdownSeconds, onCountdownTick)) {
                     return@launch
                 }
                 val startTimeMs = SystemClock.elapsedRealtime()
                 var cyclesDone = 0
                 val totalClicks = intArrayOf(0)
-                while (isActive && !shouldStop(config.stopCondition, cyclesDone, totalClicks[0], startTimeMs)) {
+                while (
+                    isActive &&
+                    isCurrentGeneration(myGen) &&
+                    !shouldStop(config.stopCondition, cyclesDone, totalClicks[0], startTimeMs)
+                ) {
                     for (point in targets) {
-                        if (!isActive || shouldStop(config.stopCondition, cyclesDone, totalClicks[0], startTimeMs)) {
+                        if (
+                            !isActive ||
+                            !isCurrentGeneration(myGen) ||
+                            shouldStop(config.stopCondition, cyclesDone, totalClicks[0], startTimeMs)
+                        ) {
                             break
                         }
                         executeTargetPoint(
+                            myGen = myGen,
                             point = point,
                             anti = config.antiDetection,
                             stop = config.stopCondition,
@@ -146,9 +178,30 @@ class AutoClickAccessibilityService : AccessibilityService() {
                     cyclesDone++
                 }
             } finally {
-                isRunning = false
-                onCountdownTick?.let { cb -> mainHandler.post { cb(0) } }
-                notifyState(onStateChanged, false)
+                val stillCurrent = synchronized(stateLock) {
+                    if (activeGeneration == myGen) {
+                        isRunning = false
+                        executionJob = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (stillCurrent) {
+                    onCountdownTick?.let { cb ->
+                        mainHandler.post {
+                            if (isCurrentGeneration(myGen)) cb(0)
+                        }
+                    }
+                    notifyState(onStateChanged, false, myGen)
+                }
+            }
+        }
+        synchronized(stateLock) {
+            if (activeGeneration == myGen) {
+                executionJob = job
+            } else {
+                job.cancel()
             }
         }
     }
@@ -160,21 +213,26 @@ class AutoClickAccessibilityService : AccessibilityService() {
         onCountdownTick: ((Int) -> Unit)? = null,
         onStateChanged: (Boolean) -> Unit
     ) {
-        if (isRunning) return
         val count = config.burst.count.coerceIn(1, 10000)
         val baseDelayMs = config.burst.delayMs.coerceAtLeast(0L)
         val anti = config.antiDetection
 
-        isRunning = true
-        notifyState(onStateChanged, true)
+        val myGen: Long
+        synchronized(stateLock) {
+            if (isRunning) return
+            myGen = runGeneration.incrementAndGet()
+            activeGeneration = myGen
+            isRunning = true
+        }
+        notifyState(onStateChanged, true, myGen)
 
-        executionJob = scope.launch {
+        val job = scope.launch {
             try {
-                if (!skipCountdown && !runCountdownIfNeeded(config.countdownSeconds, onCountdownTick)) {
+                if (!skipCountdown && !runCountdownIfNeeded(myGen, config.countdownSeconds, onCountdownTick)) {
                     return@launch
                 }
                 for (i in 0 until count) {
-                    if (!isActive) break
+                    if (!isActive || !isCurrentGeneration(myGen)) break
                     val (x, y) = applyPosJitter(targetPoint.x, targetPoint.y, anti)
                     dispatchTapQueued(x, y, durationMs = 1L)
                     if (i < count - 1) {
@@ -183,28 +241,70 @@ class AutoClickAccessibilityService : AccessibilityService() {
                     }
                 }
             } finally {
-                isRunning = false
-                onCountdownTick?.let { cb -> mainHandler.post { cb(0) } }
-                notifyState(onStateChanged, false)
+                val stillCurrent = synchronized(stateLock) {
+                    if (activeGeneration == myGen) {
+                        isRunning = false
+                        executionJob = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (stillCurrent) {
+                    onCountdownTick?.let { cb ->
+                        mainHandler.post {
+                            if (isCurrentGeneration(myGen)) cb(0)
+                        }
+                    }
+                    notifyState(onStateChanged, false, myGen)
+                }
+            }
+        }
+        synchronized(stateLock) {
+            if (activeGeneration == myGen) {
+                executionJob = job
+            } else {
+                job.cancel()
             }
         }
     }
 
     fun dispatchSingleTapAsync(x: Float, y: Float) {
-        scope.launch {
+        val previous: Job?
+        val job = scope.launch {
             dispatchTapQueued(x, y, durationMs = 10L)
         }
+        synchronized(stateLock) {
+            previous = singleTapJob
+            singleTapJob = job
+        }
+        previous?.cancel()
     }
 
     fun stopExecution(onStateChanged: ((Boolean) -> Unit)? = null) {
-        executionJob?.cancel()
-        executionJob = null
-        isRunning = false
-        onStateChanged?.let { notifyState(it, false) }
+        val jobToCancel: Job?
+        val tapJobToCancel: Job?
+        val stopGen: Long
+        synchronized(stateLock) {
+            stopGen = runGeneration.incrementAndGet()
+            activeGeneration = stopGen
+            jobToCancel = executionJob
+            executionJob = null
+            tapJobToCancel = singleTapJob
+            singleTapJob = null
+            isRunning = false
+        }
+        jobToCancel?.cancel()
+        tapJobToCancel?.cancel()
+        onStateChanged?.let { notifyState(it, false, stopGen) }
     }
 
-    private fun notifyState(cb: (Boolean) -> Unit, running: Boolean) {
-        mainHandler.post { cb(running) }
+    private fun notifyState(cb: (Boolean) -> Unit, running: Boolean, expectedGen: Long? = null) {
+        mainHandler.post {
+            if (expectedGen == null || isCurrentGeneration(expectedGen)) {
+                cb(running)
+            }
+        }
     }
 
     private fun shouldStop(
@@ -223,6 +323,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
     }
 
     private suspend fun executeTargetPoint(
+        myGen: Long,
         point: TargetPoint,
         anti: AntiDetectionConfig,
         stop: StopCondition,
@@ -231,7 +332,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
         totalClicks: IntArray
     ) {
         for (r in 0 until point.repeats.coerceAtLeast(1)) {
-            if (!isRunning || shouldStop(stop, cyclesDone, totalClicks[0], startTimeMs)) return
+            if (!isRunning || !isCurrentGeneration(myGen) || shouldStop(stop, cyclesDone, totalClicks[0], startTimeMs)) return
             val (sx, sy) = applyPosJitter(point.x, point.y, anti)
             when (point.action) {
                 ActionType.SINGLE_CLICK -> {
@@ -265,23 +366,25 @@ class AutoClickAccessibilityService : AccessibilityService() {
         val safeY = y.coerceAtLeast(1f)
         val safeDur = durationMs.coerceAtLeast(1L)
 
-        val gesture = if (
-            cachedTapGesture != null &&
-            cachedTapX == safeX &&
-            cachedTapY == safeY &&
-            cachedTapDur == safeDur
-        ) {
-            cachedTapGesture!!
-        } else {
-            reusablePath.reset()
-            reusablePath.moveTo(safeX, safeY)
-            val stroke = GestureDescription.StrokeDescription(reusablePath, 0L, safeDur)
-            val built = GestureDescription.Builder().addStroke(stroke).build()
-            cachedTapX = safeX
-            cachedTapY = safeY
-            cachedTapDur = safeDur
-            cachedTapGesture = built
-            built
+        val gesture = synchronized(pathLock) {
+            if (
+                cachedTapGesture != null &&
+                cachedTapX == safeX &&
+                cachedTapY == safeY &&
+                cachedTapDur == safeDur
+            ) {
+                cachedTapGesture!!
+            } else {
+                reusablePath.reset()
+                reusablePath.moveTo(safeX, safeY)
+                val stroke = GestureDescription.StrokeDescription(reusablePath, 0L, safeDur)
+                val built = GestureDescription.Builder().addStroke(stroke).build()
+                cachedTapX = safeX
+                cachedTapY = safeY
+                cachedTapDur = safeDur
+                cachedTapGesture = built
+                built
+            }
         }
         return dispatchAndAwait(gesture, timeoutMs = safeDur + 500L)
     }
@@ -293,12 +396,14 @@ class AutoClickAccessibilityService : AccessibilityService() {
         ey: Float,
         durationMs: Long
     ): Boolean {
-        reusablePath.reset()
-        reusablePath.moveTo(sx.coerceAtLeast(1f), sy.coerceAtLeast(1f))
-        reusablePath.lineTo(ex.coerceAtLeast(1f), ey.coerceAtLeast(1f))
         val safeDur = durationMs.coerceAtLeast(50L)
-        val stroke = GestureDescription.StrokeDescription(reusablePath, 0L, safeDur)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val gesture = synchronized(pathLock) {
+            reusablePath.reset()
+            reusablePath.moveTo(sx.coerceAtLeast(1f), sy.coerceAtLeast(1f))
+            reusablePath.lineTo(ex.coerceAtLeast(1f), ey.coerceAtLeast(1f))
+            val stroke = GestureDescription.StrokeDescription(reusablePath, 0L, safeDur)
+            GestureDescription.Builder().addStroke(stroke).build()
+        }
         return dispatchAndAwait(gesture, timeoutMs = safeDur + 700L)
     }
 

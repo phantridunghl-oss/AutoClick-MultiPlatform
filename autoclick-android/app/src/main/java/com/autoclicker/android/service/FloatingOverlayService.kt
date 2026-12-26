@@ -10,6 +10,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -21,6 +22,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -39,6 +41,7 @@ import androidx.core.app.NotificationCompat
 import com.autoclicker.android.R
 import com.autoclicker.android.data.PresetRepository
 import com.autoclicker.android.model.ActionType
+import com.autoclicker.android.model.PixelTriggerConfig
 import com.autoclicker.android.model.PixelTriggerMode
 import com.autoclicker.android.model.StopConditionType
 import com.autoclicker.android.model.TargetPoint
@@ -69,6 +72,8 @@ class FloatingOverlayService : Service() {
     private var miniBubbleParams: WindowManager.LayoutParams? = null
     private var quickSettingsView: View? = null
     private var quickSettingsParams: WindowManager.LayoutParams? = null
+    private var viewQuickPixelSwatch: View? = null
+    private var tvQuickPixelHex: TextView? = null
     private var countdownView: View? = null
     private var macroRecorderView: View? = null
     private var swipeArrowView: SwipeArrowOverlayView? = null
@@ -78,12 +83,16 @@ class FloatingOverlayService : Service() {
     private var batteryGuard: BatteryGuard? = null
     private var pixelScanner: PixelColorScanner? = null
     private var pixelWatchJob: Job? = null
+    private var pixelPickJob: Job? = null
+    @Volatile
+    private var pixelScanGeneration: Long = 0L
 
     private var isCollapsed = false
     private var isMinimizedToBubble = false
     private var isTargetsLocked = false
     private var isAutoRunning = false
     private var isHiddenByWhitelist = false
+    @Volatile
     private var isPixelScanning = false
 
     private var tvPlayPause: TextView? = null
@@ -108,11 +117,9 @@ class FloatingOverlayService : Service() {
         batteryGuard = BatteryGuard(this) { reason ->
             if (!PresetRepository.activeConfig.batteryGuardEnabled) return@BatteryGuard
             mainHandler.post {
-                val wasActive = isAutoRunning || isPixelScanning
-                stopPixelColorTrigger()
-                AutoClickAccessibilityService.instance?.stopExecution { running ->
-                    updatePlayStateUi(running)
-                }
+                val wasActive = isAutoRunning || isPixelScanning ||
+                    (AutoClickAccessibilityService.instance?.isRunning == true)
+                stopAllActiveTasks()
                 if (wasActive) {
                     Toast.makeText(this, "🔋 $reason", Toast.LENGTH_LONG).show()
                 }
@@ -136,14 +143,25 @@ class FloatingOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_START_PIXEL_TRIGGER) {
-            val resultCode = intent.getIntExtra(EXTRA_MP_RESULT_CODE, Activity.RESULT_CANCELED)
-            @Suppress("DEPRECATION")
-            val mpData: Intent? = intent.getParcelableExtra(EXTRA_MP_DATA)
-            if (resultCode == Activity.RESULT_OK && mpData != null) {
-                startPixelColorTrigger(resultCode, mpData)
+        when (intent?.action) {
+            ACTION_START_PIXEL_TRIGGER -> {
+                val resultCode = intent.getIntExtra(EXTRA_MP_RESULT_CODE, Activity.RESULT_CANCELED)
+                @Suppress("DEPRECATION")
+                val mpData: Intent? = intent.getParcelableExtra(EXTRA_MP_DATA)
+                if (resultCode == Activity.RESULT_OK && mpData != null) {
+                    startPixelColorTrigger(resultCode, mpData)
+                }
+                return START_STICKY
             }
-            return START_STICKY
+            ACTION_PICK_PIXEL_COLOR -> {
+                val resultCode = intent.getIntExtra(EXTRA_MP_RESULT_CODE, Activity.RESULT_CANCELED)
+                @Suppress("DEPRECATION")
+                val mpData: Intent? = intent.getParcelableExtra(EXTRA_MP_DATA)
+                if (resultCode == Activity.RESULT_OK && mpData != null) {
+                    pickPixelColorOnceWithProjection(resultCode, mpData)
+                }
+                return START_STICKY
+            }
         }
 
         updateBurstBadge()
@@ -154,16 +172,22 @@ class FloatingOverlayService : Service() {
         return START_STICKY
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        pixelScanner?.resizeIfNeeded()
+        refreshSwipeArrows()
+    }
+
     override fun onDestroy() {
         batteryGuard?.stop()
         batteryGuard = null
-        stopPixelColorTrigger()
+        pixelPickJob?.cancel()
+        pixelPickJob = null
+        stopAllActiveTasks(updateNotification = false)
         closeMacroRecorderOverlay()
-        hideCountdownOverlay()
         serviceScope.cancel()
         AutoClickAccessibilityService.onVolumeDownTrigger = null
         AutoClickAccessibilityService.onForegroundAppChanged = null
-        AutoClickAccessibilityService.instance?.stopExecution()
         removeAllOverlays()
         isServiceRunning = false
         super.onDestroy()
@@ -211,6 +235,92 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    // --------------------------------------------------------- Coordinate & Overlay Flag Helpers (A1)
+    private fun getRealScreenSize(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.maximumWindowMetrics.bounds
+            bounds.width().coerceAtLeast(1) to bounds.height().coerceAtLeast(1)
+        } else {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(dm)
+            dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
+        }
+    }
+
+    private fun createFullscreenOverlayFlags(touchable: Boolean, noLimits: Boolean): Int {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (noLimits) {
+            flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        }
+        if (!touchable) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        return flags
+    }
+
+    private fun applyFullscreenCutoutParams(params: WindowManager.LayoutParams) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            params.fitInsetsTypes = 0
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+
+    private fun syncPointsFromAttachedMarkers() {
+        val loc = IntArray(2)
+        targetViews.forEach { (pt, v) ->
+            if (v.isAttachedToWindow && v.width > 0 && v.height > 0 && v.visibility == View.VISIBLE) {
+                v.getLocationOnScreen(loc)
+                pt.x = loc[0] + v.width / 2f
+                pt.y = loc[1] + v.height / 2f
+            }
+        }
+        swipeEndViews.forEach { (pt, v) ->
+            if (v.isAttachedToWindow && v.width > 0 && v.height > 0 && v.visibility == View.VISIBLE) {
+                v.getLocationOnScreen(loc)
+                val endX = loc[0] + v.width / 2f
+                val endY = loc[1] + v.height / 2f
+                pt.swipeDx = endX - pt.x
+                pt.swipeDy = endY - pt.y
+            }
+        }
+    }
+
+    private fun formatHexColor(r: Int, g: Int, b: Int): String =
+        String.format("#%02X%02X%02X", r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+
+    private fun setOverlaysHiddenForColorPick(hidden: Boolean) {
+        if (hidden) {
+            quickSettingsView?.visibility = View.INVISIBLE
+            swipeArrowView?.visibility = View.INVISIBLE
+            targetViews.forEach { (_, v) -> v.visibility = View.INVISIBLE }
+            swipeEndViews.forEach { (_, v) -> v.visibility = View.INVISIBLE }
+        } else {
+            quickSettingsView?.visibility = View.VISIBLE
+            if (isHiddenByWhitelist) {
+                applyWhitelistVisibility(false)
+            } else {
+                applyTargetOverlayStates()
+            }
+        }
+    }
+
+    private fun updatePixelColorSwatchUi(r: Int, g: Int, b: Int) {
+        val density = resources.displayMetrics.density
+        viewQuickPixelSwatch?.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 6f * density
+            setColor(Color.rgb(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255)))
+            setStroke((1f * density).toInt().coerceAtLeast(1), Color.WHITE)
+        }
+        tvQuickPixelHex?.text = formatHexColor(r, g, b)
+    }
+
     // --------------------------------------------------------- Pixel Color Trigger (MediaProjection)
     private fun togglePixelTriggerButton() {
         if (isPixelScanning) {
@@ -225,72 +335,217 @@ class FloatingOverlayService : Service() {
         if (targetViews.isEmpty()) addNewTargetOverlay()
         val permIntent = Intent(this, MediaProjectionPermissionActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(MediaProjectionPermissionActivity.EXTRA_FORWARD_ACTION, ACTION_START_PIXEL_TRIGGER)
         }
         startActivity(permIntent)
     }
 
-    private fun startPixelColorTrigger(resultCode: Int, data: Intent) {
-        stopPixelColorTrigger()
+    private fun requestPickPixelColorAtFirstTarget() {
+        if (targetViews.isEmpty()) addNewTargetOverlay()
+        syncPointsFromAttachedMarkers()
+        val activeScanner = pixelScanner
+        if (activeScanner != null && activeScanner.isActive) {
+            val target = PresetRepository.activeConfig.targets.firstOrNull() ?: return
+            pixelPickJob?.cancel()
+            pixelPickJob = serviceScope.launch {
+                val sx = target.x.toInt()
+                val sy = target.y.toInt()
+                mainHandler.post { setOverlaysHiddenForColorPick(true) }
+                delay(150L)
+                var sampled: Triple<Int, Int, Int>? = null
+                for (attempt in 0 until 8) {
+                    sampled = activeScanner.samplePixelRgb(sx, sy)
+                    if (sampled != null) break
+                    delay(80L)
+                }
+                val result = sampled
+                mainHandler.post {
+                    setOverlaysHiddenForColorPick(false)
+                    applyPickedPixelColor(result)
+                }
+            }
+        } else {
+            val permIntent = Intent(this, MediaProjectionPermissionActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(MediaProjectionPermissionActivity.EXTRA_FORWARD_ACTION, ACTION_PICK_PIXEL_COLOR)
+            }
+            startActivity(permIntent)
+        }
+    }
+
+    private fun pickPixelColorOnceWithProjection(resultCode: Int, data: Intent) {
+        if (targetViews.isEmpty()) addNewTargetOverlay()
+        syncPointsFromAttachedMarkers()
+        val target = PresetRepository.activeConfig.targets.firstOrNull() ?: return
         startForegroundNotification(includeMediaProjection = true)
 
         val mpMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val projection = runCatching { mpMgr.getMediaProjection(resultCode, data) }.getOrNull()
         if (projection == null) {
+            if (!isPixelScanning) {
+                runCatching { startForegroundNotification(includeMediaProjection = false) }
+            }
+            Toast.makeText(this, "Không thể lấy màu (MediaProjection thất bại).", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val tempScanner = PixelColorScanner(this, projection)
+        tempScanner.start()
+        val sx = target.x.toInt()
+        val sy = target.y.toInt()
+
+        pixelPickJob?.cancel()
+        pixelPickJob = serviceScope.launch {
+            mainHandler.post { setOverlaysHiddenForColorPick(true) }
+            delay(200L)
+            var sampled: Triple<Int, Int, Int>? = null
+            try {
+                for (attempt in 0 until 10) {
+                    sampled = tempScanner.samplePixelRgb(sx, sy)
+                    if (sampled != null) break
+                    delay(80L)
+                }
+            } finally {
+                tempScanner.stop()
+            }
+            val result = sampled
+            mainHandler.post {
+                if (!isPixelScanning) {
+                    runCatching { startForegroundNotification(includeMediaProjection = false) }
+                }
+                setOverlaysHiddenForColorPick(false)
+                applyPickedPixelColor(result)
+            }
+        }
+    }
+
+    private fun applyPickedPixelColor(rgb: Triple<Int, Int, Int>?) {
+        if (rgb == null) {
+            Toast.makeText(this, "Không đọc được màu tại Tâm #1. Hãy thử lại!", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cfg = PresetRepository.activeConfig
+        val px = (cfg.pixelTrigger ?: PixelTriggerConfig()).also { cfg.pixelTrigger = it }
+        px.targetR = rgb.first.coerceIn(0, 255)
+        px.targetG = rgb.second.coerceIn(0, 255)
+        px.targetB = rgb.third.coerceIn(0, 255)
+        px.colorConfigured = true
+        PresetRepository.updateConfig(cfg, this)
+        updatePixelColorSwatchUi(px.targetR, px.targetG, px.targetB)
+        Toast.makeText(
+            this,
+            "🎨 Đã lấy màu Tâm #1: ${formatHexColor(px.targetR, px.targetG, px.targetB)}",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun startPixelColorTrigger(resultCode: Int, data: Intent) {
+        stopPixelColorTrigger(updateNotification = false)
+        syncPointsFromAttachedMarkers()
+        startForegroundNotification(includeMediaProjection = true)
+
+        val mpMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = runCatching { mpMgr.getMediaProjection(resultCode, data) }.getOrNull()
+        if (projection == null) {
+            runCatching { startForegroundNotification(includeMediaProjection = false) }
             Toast.makeText(this, "Không thể khởi tạo MediaProjection.", Toast.LENGTH_SHORT).show()
             return
         }
 
-        val target = PresetRepository.activeConfig.targets.firstOrNull() ?: return
-        val pxCfg = PresetRepository.activeConfig.pixelTrigger
-        val tol = pxCfg?.tolerance ?: 15
-        val mode = pxCfg?.mode ?: PixelTriggerMode.COLOR_CHANGED
+        val target = PresetRepository.activeConfig.targets.firstOrNull() ?: run {
+            runCatching { projection.stop() }
+            runCatching { startForegroundNotification(includeMediaProjection = false) }
+            return
+        }
+        val pxCfg = (PresetRepository.activeConfig.pixelTrigger ?: PixelTriggerConfig()).normalized()
+        PresetRepository.activeConfig.pixelTrigger = pxCfg
+        val myGen = ++pixelScanGeneration
 
-        val scanner = PixelColorScanner(this, projection)
+        val scanner = PixelColorScanner(this, projection) {
+            mainHandler.post {
+                if (pixelScanGeneration == myGen && isPixelScanning) {
+                    stopPixelColorTrigger()
+                    Toast.makeText(
+                        this,
+                        "⚠ Hệ thống đã dừng quyền quét màu màn hình.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
         scanner.start()
         pixelScanner = scanner
         isPixelScanning = true
         updatePixelButtonUi()
-        Toast.makeText(
-            this,
-            "🎨 Đang quét màu tại Tâm #1 (${target.x.toInt()}, ${target.y.toInt()}) — tự chạm khi đổi màu!",
-            Toast.LENGTH_SHORT
-        ).show()
+        updatePlayStateUi(isAutoRunning)
+
+        val startMsg = if (pxCfg.mode == PixelTriggerMode.COLOR_CHANGED) {
+            "🎨 Quét đổi màu tại Tâm #1 (${target.x.toInt()}, ${target.y.toInt()})"
+        } else {
+            val hex = formatHexColor(pxCfg.targetR, pxCfg.targetG, pxCfg.targetB)
+            "🎨 Quét khớp màu $hex tại Tâm #1 (${target.x.toInt()}, ${target.y.toInt()})"
+        }
+        Toast.makeText(this, startMsg, Toast.LENGTH_SHORT).show()
 
         pixelWatchJob = serviceScope.launch {
+            // Allow hollow scan ring (A2) to render before taking baseline frame
             delay(250L)
-            var baseline = scanner.samplePixelRgb(target.x.toInt(), target.y.toInt())
-            while (isActive && isPixelScanning) {
-                val cur = scanner.samplePixelRgb(target.x.toInt(), target.y.toInt())
+            var lastMode = pxCfg.mode
+            var baseline: Triple<Int, Int, Int>? = null
+            var wasMatching = false
+
+            while (isActive && isPixelScanning && pixelScanGeneration == myGen) {
+                val curCfg = PresetRepository.activeConfig.pixelTrigger ?: pxCfg
+                val curTarget = PresetRepository.activeConfig.targets.firstOrNull() ?: break
+                val curMode = curCfg.mode
+                val curTol = curCfg.tolerance.coerceIn(0, 100)
+                val targetRgb = Triple(curCfg.targetR, curCfg.targetG, curCfg.targetB)
+
+                if (curMode != lastMode) {
+                    baseline = null
+                    wasMatching = false
+                    lastMode = curMode
+                }
+
+                val cur = scanner.samplePixelRgb(curTarget.x.toInt(), curTarget.y.toInt())
                 if (cur != null) {
                     if (baseline == null) {
                         baseline = cur
-                    } else {
-                        val triggered = when (mode) {
-                            PixelTriggerMode.COLOR_CHANGED -> !PixelColorScanner.rgbMatches(baseline, cur, tol)
-                            PixelTriggerMode.MATCH_COLOR -> {
-                                val targetRgb = Triple(
-                                    pxCfg?.targetR ?: baseline.first,
-                                    pxCfg?.targetG ?: baseline.second,
-                                    pxCfg?.targetB ?: baseline.third
-                                )
-                                PixelColorScanner.rgbMatches(cur, targetRgb, tol)
-                            }
+                        wasMatching = PixelColorScanner.rgbMatches(cur, targetRgb, curTol)
+                        delay(50L)
+                        continue
+                    }
+
+                    val triggered = when (curMode) {
+                        PixelTriggerMode.COLOR_CHANGED -> !PixelColorScanner.rgbMatches(baseline, cur, curTol)
+                        PixelTriggerMode.MATCH_COLOR -> {
+                            val isMatch = PixelColorScanner.rgbMatches(cur, targetRgb, curTol)
+                            val rising = isMatch && !wasMatching
+                            wasMatching = isMatch
+                            rising
                         }
-                        if (triggered) {
-                            val acc = AutoClickAccessibilityService.instance
-                            if (acc != null && !acc.isRunning) {
-                                if (pxCfg?.triggerBurst == true) {
-                                    acc.triggerBurst(PresetRepository.activeConfig, target, skipCountdown = true) { running ->
-                                        updatePlayStateUi(running)
-                                    }
-                                } else {
-                                    acc.dispatchSingleTapAsync(target.x, target.y)
+                    }
+
+                    if (triggered) {
+                        val acc = AutoClickAccessibilityService.instance
+                        if (acc != null && !acc.isRunning) {
+                            if (curCfg.triggerBurst) {
+                                acc.triggerBurst(
+                                    PresetRepository.activeConfig,
+                                    curTarget,
+                                    skipCountdown = true
+                                ) { running ->
+                                    updatePlayStateUi(running)
                                 }
+                            } else {
+                                acc.dispatchSingleTapAsync(curTarget.x, curTarget.y)
                             }
-                            baseline = cur
-                            delay(180L)
-                            continue
                         }
+                        if (curMode == PixelTriggerMode.COLOR_CHANGED) {
+                            baseline = cur
+                        }
+                        delay(180L)
+                        continue
                     }
                 }
                 delay(50L)
@@ -298,13 +553,29 @@ class FloatingOverlayService : Service() {
         }
     }
 
-    private fun stopPixelColorTrigger() {
+    private fun stopPixelColorTrigger(updateNotification: Boolean = true) {
+        val wasScanning = isPixelScanning || pixelScanner != null
+        pixelScanGeneration++
         isPixelScanning = false
         pixelWatchJob?.cancel()
         pixelWatchJob = null
-        pixelScanner?.stop()
+        val scanner = pixelScanner
         pixelScanner = null
+        scanner?.stop()
         updatePixelButtonUi()
+        updatePlayStateUi(isAutoRunning)
+        if (wasScanning && updateNotification) {
+            runCatching { startForegroundNotification(includeMediaProjection = false) }
+        }
+    }
+
+    private fun stopAllActiveTasks(updateNotification: Boolean = true) {
+        stopPixelColorTrigger(updateNotification = updateNotification)
+        AutoClickAccessibilityService.instance?.stopExecution { _ ->
+            updatePlayStateUi(false)
+        }
+        hideCountdownOverlay()
+        updatePlayStateUi(false)
     }
 
     private fun updatePixelButtonUi() {
@@ -321,7 +592,7 @@ class FloatingOverlayService : Service() {
             return
         }
         closeQuickSettingsPopup()
-        AutoClickAccessibilityService.instance?.stopExecution { running -> updatePlayStateUi(running) }
+        stopAllActiveTasks()
 
         val view = LayoutInflater.from(this).inflate(R.layout.view_macro_recorder_overlay, null)
         macroRecorderView = view
@@ -355,8 +626,8 @@ class FloatingOverlayService : Service() {
                         recordedPoints.last().delayMs = (downTs - lastStepTs).coerceAtLeast(30L)
                     }
                     val nextId = recordedPoints.size + 1
-                    val pt = if (dist >= 28.0) {
-                        TargetPoint(
+                    val pt = when {
+                        dist >= 28.0 -> TargetPoint(
                             id = nextId,
                             x = downX,
                             y = downY,
@@ -367,8 +638,16 @@ class FloatingOverlayService : Service() {
                             swipeDy = upY - downY,
                             swipeDurationMs = durMs
                         )
-                    } else {
-                        TargetPoint(
+                        durMs >= MACRO_LONG_PRESS_MS -> TargetPoint(
+                            id = nextId,
+                            x = downX,
+                            y = downY,
+                            action = ActionType.LONG_PRESS,
+                            delayMs = 120L,
+                            repeats = 1,
+                            holdMs = durMs
+                        )
+                        else -> TargetPoint(
                             id = nextId,
                             x = upX,
                             y = upY,
@@ -379,7 +658,7 @@ class FloatingOverlayService : Service() {
                     }
                     recordedPoints.add(pt.normalized())
                     lastStepTs = now
-                    tvStatus.text = "🔴 Đang ghi chạm/vuốt (${recordedPoints.size} bước)"
+                    tvStatus.text = "🔴 Đang ghi chạm/giữ/vuốt (${recordedPoints.size} bước)"
                     true
                 }
                 else -> true
@@ -388,9 +667,44 @@ class FloatingOverlayService : Service() {
 
         btnDone.setOnClickListener {
             closeMacroRecorderOverlay()
-            if (recordedPoints.isNotEmpty()) {
-                val cfg = PresetRepository.activeConfig
-                cfg.targets.clear()
+            if (recordedPoints.isEmpty()) {
+                Toast.makeText(this, "Chưa ghi được thao tác nào.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val cfg = PresetRepository.activeConfig
+            if (cfg.targets.isNotEmpty()) {
+                val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Lưu kịch bản vừa ghi?")
+                    .setMessage(
+                        "Kịch bản hiện tại đang có ${cfg.targets.size} điểm. " +
+                            "Bạn có muốn xóa kịch bản cũ và thay thế bằng ${recordedPoints.size} bước mới không?"
+                    )
+                    .setPositiveButton("Thay thế") { _, _ ->
+                        cfg.targets.clear()
+                        cfg.targets.addAll(recordedPoints)
+                        PresetRepository.updateConfig(cfg, this)
+                        rebuildTargetOverlays()
+                        Toast.makeText(
+                            this,
+                            "✅ Đã lưu ${recordedPoints.size} bước mới — bấm ▶ để phát lại!",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    .setNeutralButton("Nối thêm") { _, _ ->
+                        cfg.targets.addAll(recordedPoints)
+                        PresetRepository.updateConfig(cfg, this)
+                        rebuildTargetOverlays()
+                        Toast.makeText(
+                            this,
+                            "✅ Đã nối thêm ${recordedPoints.size} bước (tổng ${cfg.targets.size})!",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    .setNegativeButton("Hủy", null)
+                    .create()
+                dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+                dialog.show()
+            } else {
                 cfg.targets.addAll(recordedPoints)
                 PresetRepository.updateConfig(cfg, this)
                 rebuildTargetOverlays()
@@ -399,8 +713,6 @@ class FloatingOverlayService : Service() {
                     "✅ Đã ghi ${recordedPoints.size} bước vào kịch bản — bấm ▶ để phát lại!",
                     Toast.LENGTH_SHORT
                 ).show()
-            } else {
-                Toast.makeText(this, "Chưa ghi được thao tác nào.", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -412,10 +724,10 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            createFullscreenOverlayFlags(touchable = true, noLimits = false),
             PixelFormat.TRANSLUCENT
         )
+        applyFullscreenCutoutParams(params)
         windowManager.addView(view, params)
         tvRecordMacro?.setBackgroundResource(R.drawable.bg_floating_play_stopped)
     }
@@ -469,9 +781,7 @@ class FloatingOverlayService : Service() {
         val allowed = pkg == packageName || wl.allowedPackages.contains(pkg)
         if (!allowed && !isHiddenByWhitelist) {
             isHiddenByWhitelist = true
-            AutoClickAccessibilityService.instance?.stopExecution { running ->
-                updatePlayStateUi(running)
-            }
+            stopAllActiveTasks()
             closeQuickSettingsPopup()
             applyWhitelistVisibility(false)
         } else if (allowed && isHiddenByWhitelist) {
@@ -481,12 +791,15 @@ class FloatingOverlayService : Service() {
     }
 
     private fun applyWhitelistVisibility(visible: Boolean) {
-        val vis = if (visible) View.VISIBLE else View.GONE
         floatingBarView?.visibility = if (visible && !isMinimizedToBubble) View.VISIBLE else View.GONE
         miniBubbleView?.visibility = if (visible && isMinimizedToBubble) View.VISIBLE else View.GONE
-        swipeArrowView?.visibility = vis
-        targetViews.forEach { (_, v) -> v.visibility = vis }
-        swipeEndViews.forEach { (_, v) -> v.visibility = vis }
+        if (!visible) {
+            swipeArrowView?.visibility = View.GONE
+            targetViews.forEach { (_, v) -> v.visibility = View.GONE }
+            swipeEndViews.forEach { (_, v) -> v.visibility = View.GONE }
+        } else {
+            applyTargetOverlayStates()
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -542,11 +855,10 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            createFullscreenOverlayFlags(touchable = false, noLimits = false),
             PixelFormat.TRANSLUCENT
         )
+        applyFullscreenCutoutParams(params)
         swipeArrowView = arrow
         windowManager.addView(arrow, params)
     }
@@ -670,7 +982,18 @@ class FloatingOverlayService : Service() {
         val btnStopDuration = view.findViewById<TextView>(R.id.btnStopDuration)
         val tvStopLabel = view.findViewById<TextView>(R.id.tvQuickStopValueLabel)
         val etStopValue = view.findViewById<EditText>(R.id.etQuickStopValue)
+        val btnPixelModeChanged = view.findViewById<TextView>(R.id.btnPixelModeChanged)
+        val btnPixelModeMatch = view.findViewById<TextView>(R.id.btnPixelModeMatch)
+        val swatchView = view.findViewById<View>(R.id.viewQuickPixelSwatch)
+        val tvPixelHex = view.findViewById<TextView>(R.id.tvQuickPixelHex)
+        val btnPickColor = view.findViewById<TextView>(R.id.btnQuickPickColor)
+        val etPixelTolerance = view.findViewById<EditText>(R.id.etQuickPixelTolerance)
+        val btnPixelActionTap = view.findViewById<TextView>(R.id.btnPixelActionTap)
+        val btnPixelActionBurst = view.findViewById<TextView>(R.id.btnPixelActionBurst)
         val btnApply = view.findViewById<TextView>(R.id.btnQuickApply)
+
+        viewQuickPixelSwatch = swatchView
+        tvQuickPixelHex = tvPixelHex
 
         attachOverlayDragListener(header, view, params, onTap = null)
 
@@ -684,6 +1007,8 @@ class FloatingOverlayService : Service() {
         }
 
         var selectedStopMode = PresetRepository.activeConfig.stopCondition.mode
+        var selectedPixelMode = (PresetRepository.activeConfig.pixelTrigger ?: PixelTriggerConfig()).mode
+        var selectedPixelBurst = (PresetRepository.activeConfig.pixelTrigger ?: PixelTriggerConfig()).triggerBurst
 
         fun updateProfileChipHighlights(activeIdx: Int) {
             val chips = listOf(btnProfile1 to 0, btnProfile2 to 1, btnProfile3 to 2)
@@ -707,6 +1032,42 @@ class FloatingOverlayService : Service() {
                     if (active) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected
                 )
                 chip.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFF8FAFC.toInt())
+            }
+        }
+
+        fun updatePixelModeChips(mode: PixelTriggerMode) {
+            selectedPixelMode = mode
+            val mapping = listOf(
+                btnPixelModeChanged to PixelTriggerMode.COLOR_CHANGED,
+                btnPixelModeMatch to PixelTriggerMode.MATCH_COLOR
+            )
+            mapping.forEach { (chip, m) ->
+                val active = m == mode
+                if (active) {
+                    chip.setBackgroundResource(R.drawable.bg_segmented_active)
+                    chip.setTextColor(0xFFFFFFFF.toInt())
+                } else {
+                    chip.background = null
+                    chip.setTextColor(getColor(R.color.text_secondary))
+                }
+            }
+        }
+
+        fun updatePixelActionChips(triggerBurst: Boolean) {
+            selectedPixelBurst = triggerBurst
+            val mapping = listOf(
+                btnPixelActionTap to false,
+                btnPixelActionBurst to true
+            )
+            mapping.forEach { (chip, isBurst) ->
+                val active = isBurst == triggerBurst
+                if (active) {
+                    chip.setBackgroundResource(R.drawable.bg_segmented_active)
+                    chip.setTextColor(0xFFFFFFFF.toInt())
+                } else {
+                    chip.background = null
+                    chip.setTextColor(getColor(R.color.text_secondary))
+                }
             }
         }
 
@@ -758,11 +1119,16 @@ class FloatingOverlayService : Service() {
 
         fun bindActiveConfigToPopup() {
             val cfg = PresetRepository.activeConfig
+            val px = (cfg.pixelTrigger ?: PixelTriggerConfig()).also { cfg.pixelTrigger = it }
             updateProfileChipHighlights(PresetRepository.activeProfileIndex)
             etCount.setText(cfg.burst.count.toString())
             etDelay.setText(cfg.burst.delayMs.toString())
             updateBurstChipHighlights(cfg.burst.count)
             updateStopModeChips(cfg.stopCondition.mode)
+            updatePixelModeChips(px.mode)
+            updatePixelActionChips(px.triggerBurst)
+            etPixelTolerance.setText(px.tolerance.toString())
+            updatePixelColorSwatchUi(px.targetR, px.targetG, px.targetB)
         }
 
         bindActiveConfigToPopup()
@@ -775,7 +1141,7 @@ class FloatingOverlayService : Service() {
             }
         })
 
-        val editFields = listOf(etCount, etDelay, etStopValue)
+        val editFields = listOf(etCount, etDelay, etStopValue, etPixelTolerance)
         editFields.forEach { et ->
             et.setOnTouchListener { v, event ->
                 if (event.action == MotionEvent.ACTION_DOWN) {
@@ -808,6 +1174,11 @@ class FloatingOverlayService : Service() {
                 selectedStopMode == StopConditionType.MAX_CLICKS && stopVal != null ->
                     cfg.stopCondition.maxClicks = stopVal.toInt().coerceAtLeast(1)
             }
+            val px = (cfg.pixelTrigger ?: PixelTriggerConfig()).also { cfg.pixelTrigger = it }
+            px.mode = selectedPixelMode
+            px.triggerBurst = selectedPixelBurst
+            px.tolerance = (etPixelTolerance.text.toString().toIntOrNull() ?: px.tolerance).coerceIn(0, 100)
+            px.colorConfigured = true
             PresetRepository.updateConfig(cfg, this)
             updateBurstBadge()
             if (closeAfter) {
@@ -871,6 +1242,31 @@ class FloatingOverlayService : Service() {
             updateStopModeChips(StopConditionType.DURATION)
         }
 
+        btnPixelModeChanged.setOnClickListener {
+            setQuickPopupFocusable(false, null)
+            updatePixelModeChips(PixelTriggerMode.COLOR_CHANGED)
+            applyNow(false)
+        }
+        btnPixelModeMatch.setOnClickListener {
+            setQuickPopupFocusable(false, null)
+            updatePixelModeChips(PixelTriggerMode.MATCH_COLOR)
+            applyNow(false)
+        }
+        btnPixelActionTap.setOnClickListener {
+            setQuickPopupFocusable(false, null)
+            updatePixelActionChips(false)
+            applyNow(false)
+        }
+        btnPixelActionBurst.setOnClickListener {
+            setQuickPopupFocusable(false, null)
+            updatePixelActionChips(true)
+            applyNow(false)
+        }
+        btnPickColor.setOnClickListener {
+            setQuickPopupFocusable(false, null)
+            requestPickPixelColorAtFirstTarget()
+        }
+
         btnApply.setOnClickListener { applyNow(true) }
         btnClose.setOnClickListener { closeQuickSettingsPopup() }
 
@@ -910,6 +1306,8 @@ class FloatingOverlayService : Service() {
         }
         quickSettingsView = null
         quickSettingsParams = null
+        viewQuickPixelSwatch = null
+        tvQuickPixelHex = null
     }
 
     // --------------------------------------------------------- Mini Floating Bubble (40dp x 40dp)
@@ -1049,15 +1447,19 @@ class FloatingOverlayService : Service() {
     private fun togglePlayPause() {
         val acc = AutoClickAccessibilityService.instance
         if (acc == null) {
+            if (isPixelScanning || isAutoRunning) {
+                stopAllActiveTasks()
+                return
+            }
             Toast.makeText(this, "Vui lòng bật Dịch vụ Hỗ trợ (Accessibility) trước!", Toast.LENGTH_SHORT).show()
             return
         }
-        if (acc.isRunning) {
-            acc.stopExecution { running -> updatePlayStateUi(running) }
-            hideCountdownOverlay()
+        if (acc.isRunning || isAutoRunning || isPixelScanning) {
+            stopAllActiveTasks()
         } else {
             closeQuickSettingsPopup()
             if (targetViews.isEmpty()) addNewTargetOverlay()
+            syncPointsFromAttachedMarkers()
             acc.startLoop(
                 config = PresetRepository.activeConfig,
                 onCountdownTick = { sec -> updateCountdownOverlay(sec) },
@@ -1069,16 +1471,20 @@ class FloatingOverlayService : Service() {
     private fun fireBurstOnFirstTarget() {
         val acc = AutoClickAccessibilityService.instance
         if (acc == null) {
+            if (isPixelScanning || isAutoRunning) {
+                stopAllActiveTasks()
+                return
+            }
             Toast.makeText(this, "Vui lòng bật Dịch vụ Hỗ trợ (Accessibility) trước!", Toast.LENGTH_SHORT).show()
             return
         }
-        if (acc.isRunning) {
-            acc.stopExecution { running -> updatePlayStateUi(running) }
-            hideCountdownOverlay()
+        if (acc.isRunning || isAutoRunning || isPixelScanning) {
+            stopAllActiveTasks()
             return
         }
         closeQuickSettingsPopup()
         if (targetViews.isEmpty()) addNewTargetOverlay()
+        syncPointsFromAttachedMarkers()
         val firstTarget = PresetRepository.activeConfig.targets.firstOrNull() ?: return
         acc.triggerBurst(
             config = PresetRepository.activeConfig,
@@ -1090,29 +1496,81 @@ class FloatingOverlayService : Service() {
 
     private fun updatePlayStateUi(running: Boolean) {
         isAutoRunning = running
-        tvPlayPause?.text = if (running) "❚❚" else "▶"
+        val anyActive = isAutoRunning || isPixelScanning
+        tvPlayPause?.text = if (anyActive) "❚❚" else "▶"
         tvPlayPause?.setBackgroundResource(
-            if (running) R.drawable.bg_floating_play_active else R.drawable.bg_floating_play_stopped
+            if (anyActive) R.drawable.bg_floating_play_active else R.drawable.bg_floating_play_stopped
         )
         tvPlayPause?.setTextColor(Color.WHITE)
         applyTargetOverlayStates()
     }
 
     private fun applyTargetOverlayStates() {
-        val passThrough = isAutoRunning || isTargetsLocked
+        val passThrough = isAutoRunning || isTargetsLocked || isPixelScanning
         val targetAlpha = if (isAutoRunning) RUNNING_TARGET_ALPHA else 1.0f
+        val targetSizePx = (TARGET_SIZE_DP * resources.displayMetrics.density).toInt()
+        val firstPair = targetViews.firstOrNull()
+        val firstPt = firstPair?.first
 
-        swipeArrowView?.alpha = targetAlpha
+        if (isHiddenByWhitelist) {
+            swipeArrowView?.visibility = View.GONE
+        } else if (isPixelScanning) {
+            swipeArrowView?.visibility = View.INVISIBLE
+        } else {
+            swipeArrowView?.visibility = View.VISIBLE
+            swipeArrowView?.alpha = targetAlpha
+        }
 
-        (targetViews + swipeEndViews).forEach { (_, markerView) ->
-            markerView.alpha = targetAlpha
-            val lp = markerView.layoutParams as WindowManager.LayoutParams
-            lp.flags = if (passThrough) {
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        targetViews.forEachIndexed { idx, (pt, markerView) ->
+            val tvIndex = markerView.findViewById<TextView>(R.id.tvTargetIndex)
+            if (isPixelScanning && idx == 0) {
+                // Hollow ring with completely transparent center so pixel sampling never reads marker pixels (A2)
+                markerView.setBackgroundResource(R.drawable.bg_target_marker_scan)
+                tvIndex?.visibility = View.GONE
+                markerView.alpha = if (isAutoRunning) RUNNING_TARGET_ALPHA else 0.85f
+                markerView.visibility = if (isHiddenByWhitelist) View.GONE else View.VISIBLE
             } else {
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                markerView.setBackgroundResource(R.drawable.bg_target_marker)
+                tvIndex?.visibility = View.VISIBLE
+                markerView.alpha = targetAlpha
+                val overlapsFirst = isPixelScanning && firstPt != null &&
+                    hypot((pt.x - firstPt.x).toDouble(), (pt.y - firstPt.y).toDouble()) < targetSizePx
+                markerView.visibility = when {
+                    isHiddenByWhitelist -> View.GONE
+                    overlapsFirst -> View.INVISIBLE
+                    else -> View.VISIBLE
+                }
+            }
+
+            val lp = markerView.layoutParams as WindowManager.LayoutParams
+            // Preserve FLAG_LAYOUT_IN_SCREEN / FLAG_LAYOUT_NO_LIMITS; only toggle FLAG_NOT_TOUCHABLE (A1, A4)
+            lp.flags = if (passThrough) {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             }
             runCatching { windowManager.updateViewLayout(markerView, lp) }
+        }
+
+        swipeEndViews.forEach { (pt, endView) ->
+            endView.alpha = targetAlpha
+            val endX = pt.x + pt.swipeDx
+            val endY = pt.y + pt.swipeDy
+            val overlapsFirst = isPixelScanning && firstPt != null &&
+                hypot((endX - firstPt.x).toDouble(), (endY - firstPt.y).toDouble()) < targetSizePx
+            endView.visibility = when {
+                isHiddenByWhitelist -> View.GONE
+                overlapsFirst -> View.INVISIBLE
+                else -> View.VISIBLE
+            }
+
+            val lp = endView.layoutParams as WindowManager.LayoutParams
+            lp.flags = if (passThrough) {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            } else {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            }
+            runCatching { windowManager.updateViewLayout(endView, lp) }
         }
     }
 
@@ -1212,32 +1670,47 @@ class FloatingOverlayService : Service() {
         val tvIndex = markerView.findViewById<TextView>(R.id.tvTargetIndex)
         tvIndex.text = if (point.action == ActionType.SWIPE) "${point.id}A" else point.id.toString()
 
-        val targetSizePx = (TARGET_SIZE_DP * resources.displayMetrics.density).toInt()
+        val density = resources.displayMetrics.density
+        val targetSizePx = (TARGET_SIZE_DP * density).toInt()
         val halfSizePx = targetSizePx / 2
+        val bHalfPx = (SWIPE_END_SIZE_DP * density).toInt() / 2
+        val touchable = !(isAutoRunning || isTargetsLocked || isPixelScanning)
         val params = WindowManager.LayoutParams(
             targetSizePx,
             targetSizePx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            createFullscreenOverlayFlags(touchable = touchable, noLimits = true),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (point.x - halfSizePx).toInt().coerceAtLeast(0)
-            y = (point.y - halfSizePx).toInt().coerceAtLeast(0)
+            x = (point.x - halfSizePx).toInt()
+            y = (point.y - halfSizePx).toInt()
         }
+        applyFullscreenCutoutParams(params)
 
         var initX = 0
         var initY = 0
+        var offsetX = 0
+        var offsetY = 0
         var downX = 0f
         var downY = 0f
         var moved = false
+        val loc = IntArray(2)
 
         markerView.setOnTouchListener { _, event ->
-            if (isTargetsLocked || isAutoRunning) return@setOnTouchListener false
+            if (isTargetsLocked || isAutoRunning || isPixelScanning) return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initX = params.x
                     initY = params.y
+                    if (markerView.isAttachedToWindow && markerView.width > 0 && markerView.height > 0) {
+                        markerView.getLocationOnScreen(loc)
+                        offsetX = loc[0] - params.x
+                        offsetY = loc[1] - params.y
+                    } else {
+                        offsetX = 0
+                        offsetY = 0
+                    }
                     downX = event.rawX
                     downY = event.rawY
                     moved = false
@@ -1250,12 +1723,35 @@ class FloatingOverlayService : Service() {
                         moved = true
                     }
                     if (moved) {
-                        params.x = initX + dx
-                        params.y = initY + dy
+                        val (screenW, screenH) = getRealScreenSize()
+                        val minCx = 0f
+                        val maxCx = screenW.toFloat()
+                        val minCy = 0f
+                        val maxCy = screenH.toFloat()
+                        val targetCx = (initX + dx + offsetX + halfSizePx).toFloat().coerceIn(minCx, maxCx)
+                        val targetCy = (initY + dy + offsetY + halfSizePx).toFloat().coerceIn(minCy, maxCy)
+                        params.x = (targetCx - halfSizePx - offsetX).toInt()
+                        params.y = (targetCy - halfSizePx - offsetY).toInt()
                         runCatching { windowManager.updateViewLayout(markerView, params) }
-                        point.x = (params.x + halfSizePx).toFloat()
-                        point.y = (params.y + halfSizePx).toFloat()
+                        point.x = targetCx
+                        point.y = targetCy
                         if (point.action == ActionType.SWIPE) {
+                            swipeEndViews.firstOrNull { it.first === point }?.second?.let { endView ->
+                                val endLp = endView.layoutParams as WindowManager.LayoutParams
+                                val endOffsetX: Int
+                                val endOffsetY: Int
+                                if (endView.isAttachedToWindow && endView.width > 0 && endView.height > 0) {
+                                    endView.getLocationOnScreen(loc)
+                                    endOffsetX = loc[0] - endLp.x
+                                    endOffsetY = loc[1] - endLp.y
+                                } else {
+                                    endOffsetX = 0
+                                    endOffsetY = 0
+                                }
+                                endLp.x = (point.x + point.swipeDx - bHalfPx - endOffsetX).toInt()
+                                endLp.y = (point.y + point.swipeDy - bHalfPx - endOffsetY).toInt()
+                                runCatching { windowManager.updateViewLayout(endView, endLp) }
+                            }
                             refreshSwipeArrows()
                         }
                     }
@@ -1263,8 +1759,15 @@ class FloatingOverlayService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (moved) {
-                        PresetRepository.saveDefault(this)
-                        refreshSwipeArrows()
+                        markerView.post {
+                            if (markerView.isAttachedToWindow && markerView.width > 0 && markerView.height > 0) {
+                                markerView.getLocationOnScreen(loc)
+                                point.x = loc[0] + markerView.width / 2f
+                                point.y = loc[1] + markerView.height / 2f
+                            }
+                            PresetRepository.saveDefault(this)
+                            refreshSwipeArrows()
+                        }
                     } else {
                         showTargetEditDialog(point)
                     }
@@ -1298,30 +1801,43 @@ class FloatingOverlayService : Service() {
             }
         }
 
+        val touchable = !(isAutoRunning || isTargetsLocked || isPixelScanning)
         val params = WindowManager.LayoutParams(
             sizePx,
             sizePx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            createFullscreenOverlayFlags(touchable = touchable, noLimits = true),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (point.x + point.swipeDx - halfPx).toInt().coerceAtLeast(0)
-            y = (point.y + point.swipeDy - halfPx).toInt().coerceAtLeast(0)
+            x = (point.x + point.swipeDx - halfPx).toInt()
+            y = (point.y + point.swipeDy - halfPx).toInt()
         }
+        applyFullscreenCutoutParams(params)
 
         var initX = 0
         var initY = 0
+        var offsetX = 0
+        var offsetY = 0
         var downX = 0f
         var downY = 0f
         var moved = false
+        val loc = IntArray(2)
 
         badge.setOnTouchListener { _, event ->
-            if (isTargetsLocked || isAutoRunning) return@setOnTouchListener false
+            if (isTargetsLocked || isAutoRunning || isPixelScanning) return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initX = params.x
                     initY = params.y
+                    if (badge.isAttachedToWindow && badge.width > 0 && badge.height > 0) {
+                        badge.getLocationOnScreen(loc)
+                        offsetX = loc[0] - params.x
+                        offsetY = loc[1] - params.y
+                    } else {
+                        offsetX = 0
+                        offsetY = 0
+                    }
                     downX = event.rawX
                     downY = event.rawY
                     moved = false
@@ -1334,18 +1850,29 @@ class FloatingOverlayService : Service() {
                         moved = true
                     }
                     if (moved) {
-                        params.x = initX + dx
-                        params.y = initY + dy
+                        val (screenW, screenH) = getRealScreenSize()
+                        val endCx = (initX + dx + offsetX + halfPx).toFloat().coerceIn(0f, screenW.toFloat())
+                        val endCy = (initY + dy + offsetY + halfPx).toFloat().coerceIn(0f, screenH.toFloat())
+                        params.x = (endCx - halfPx - offsetX).toInt()
+                        params.y = (endCy - halfPx - offsetY).toInt()
                         runCatching { windowManager.updateViewLayout(badge, params) }
-                        point.swipeDx = (params.x + halfPx) - point.x
-                        point.swipeDy = (params.y + halfPx) - point.y
+                        point.swipeDx = endCx - point.x
+                        point.swipeDy = endCy - point.y
                         refreshSwipeArrows()
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     if (moved) {
-                        PresetRepository.saveDefault(this)
+                        badge.post {
+                            if (badge.isAttachedToWindow && badge.width > 0 && badge.height > 0) {
+                                badge.getLocationOnScreen(loc)
+                                point.swipeDx = (loc[0] + badge.width / 2f) - point.x
+                                point.swipeDy = (loc[1] + badge.height / 2f) - point.y
+                            }
+                            PresetRepository.saveDefault(this)
+                            refreshSwipeArrows()
+                        }
                     } else {
                         showTargetEditDialog(point)
                     }
@@ -1426,6 +1953,7 @@ class FloatingOverlayService : Service() {
 
     companion object {
         const val ACTION_START_PIXEL_TRIGGER = "com.autoclicker.android.ACTION_START_PIXEL_TRIGGER"
+        const val ACTION_PICK_PIXEL_COLOR = "com.autoclicker.android.ACTION_PICK_PIXEL_COLOR"
         const val EXTRA_MP_RESULT_CODE = "extra_mp_result_code"
         const val EXTRA_MP_DATA = "extra_mp_data"
 
@@ -1434,6 +1962,7 @@ class FloatingOverlayService : Service() {
         private const val SWIPE_END_SIZE_DP = 36
         private const val MINI_BUBBLE_SIZE_DP = 40
         private const val MINI_BUBBLE_LONG_PRESS_MS = 450L
+        private const val MACRO_LONG_PRESS_MS = 500L
         private const val RUNNING_TARGET_ALPHA = 0.25f
         private const val DRAG_THRESHOLD_PX = 10
         private const val QUICK_POPUP_WIDTH_DP = 316

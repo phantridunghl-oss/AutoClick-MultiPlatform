@@ -33,8 +33,9 @@ data class PixelTriggerConfig(
     var targetG: Int = 182,
     var targetB: Int = 212,
     var tolerance: Int = 15,
-    var mode: PixelTriggerMode = PixelTriggerMode.MATCH_COLOR,
-    var triggerBurst: Boolean = false
+    var mode: PixelTriggerMode = PixelTriggerMode.COLOR_CHANGED,
+    var triggerBurst: Boolean = false,
+    var colorConfigured: Boolean = false
 ) {
     fun normalized(): PixelTriggerConfig {
         x = x.coerceAtLeast(0)
@@ -43,6 +44,16 @@ data class PixelTriggerConfig(
         targetG = targetG.coerceIn(0, 255)
         targetB = targetB.coerceIn(0, 255)
         tolerance = tolerance.coerceIn(0, 100)
+        @Suppress("USELESS_ELVIS")
+        mode = mode ?: PixelTriggerMode.COLOR_CHANGED
+        if (!colorConfigured &&
+            mode == PixelTriggerMode.MATCH_COLOR &&
+            targetR == 6 &&
+            targetG == 182 &&
+            targetB == 212
+        ) {
+            mode = PixelTriggerMode.COLOR_CHANGED
+        }
         return this
     }
 }

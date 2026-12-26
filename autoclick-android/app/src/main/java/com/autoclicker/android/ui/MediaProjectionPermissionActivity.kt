@@ -28,8 +28,10 @@ class MediaProjectionPermissionActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_MEDIA_PROJECTION) {
             if (resultCode == RESULT_OK && data != null) {
+                val forwardAction = intent?.getStringExtra(EXTRA_FORWARD_ACTION)
+                    ?: FloatingOverlayService.ACTION_START_PIXEL_TRIGGER
                 val svcIntent = Intent(this, FloatingOverlayService::class.java).apply {
-                    action = FloatingOverlayService.ACTION_START_PIXEL_TRIGGER
+                    action = forwardAction
                     putExtra(FloatingOverlayService.EXTRA_MP_RESULT_CODE, resultCode)
                     putExtra(FloatingOverlayService.EXTRA_MP_DATA, data)
                 }
@@ -46,6 +48,7 @@ class MediaProjectionPermissionActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_FORWARD_ACTION = "extra_forward_action"
         private const val REQ_MEDIA_PROJECTION = 4401
     }
 }
