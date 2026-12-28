@@ -140,7 +140,7 @@ class FloatingOverlayService : Service() {
                     (AutoClickAccessibilityService.instance?.isRunning == true)
                 stopAllActiveTasks()
                 if (wasActive) {
-                    Toast.makeText(this, "🔋 $reason", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
                 }
             }
         }.also { it.start() }
@@ -195,6 +195,8 @@ class FloatingOverlayService : Service() {
         super.onConfigurationChanged(newConfig)
         pixelTriggerController.onConfigurationChanged()
         targetOverlayController.refreshSwipeArrows()
+        floatingBarController.onConfigurationChanged()
+        quickSettingsController.onConfigurationChanged()
     }
 
     override fun onDestroy() {
@@ -206,7 +208,7 @@ class FloatingOverlayService : Service() {
         serviceScope.cancel()
         AutoClickAccessibilityService.onVolumeDownTrigger = null
         AutoClickAccessibilityService.onForegroundAppChanged = null
-        quickSettingsController.close()
+        quickSettingsController.close(immediate = true)
         floatingBarController.detach()
         targetOverlayController.detachAll()
         isServiceRunning = false

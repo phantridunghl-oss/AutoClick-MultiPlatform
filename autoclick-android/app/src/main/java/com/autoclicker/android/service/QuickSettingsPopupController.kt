@@ -15,6 +15,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -27,7 +28,7 @@ import com.autoclicker.android.model.PixelTriggerMode
 import com.autoclicker.android.model.StopConditionType
 
 /**
- * Manages the in-overlay Quick Settings popup (profiles, burst, stop condition, pixel trigger).
+ * Manages the in-overlay Quick Settings popup (profiles & burst, pixel trigger, stop condition).
  */
 class QuickSettingsPopupController(
     private val context: Context,
@@ -41,21 +42,60 @@ class QuickSettingsPopupController(
 ) {
     private var quickSettingsView: View? = null
     private var quickSettingsParams: WindowManager.LayoutParams? = null
+    private var quickPopupScroll: ScrollView? = null
     private var viewQuickPixelSwatch: View? = null
     private var tvQuickPixelHex: TextView? = null
+    private var isClosing = false
 
     val isShowing: Boolean
-        get() = quickSettingsView != null
+        get() = quickSettingsView != null && !isClosing
 
     fun toggle() {
-        if (quickSettingsView != null) {
+        if (quickSettingsView != null && !isClosing) {
             close()
-        } else {
+        } else if (quickSettingsView == null) {
             show()
         }
     }
 
+    fun onConfigurationChanged() {
+        val view = quickSettingsView ?: return
+        val params = quickSettingsParams ?: return
+        val dm = context.resources.displayMetrics
+        val popupWidthPx = minOf(
+            (QUICK_POPUP_WIDTH_DP * dm.density).toInt(),
+            (dm.widthPixels - 24).coerceAtLeast(1)
+        )
+        params.width = popupWidthPx
+        params.x = ((dm.widthPixels - popupWidthPx) / 2).coerceAtLeast(12)
+        params.y = (dm.heightPixels / 10).coerceAtLeast(24)
+        runCatching { windowManager.updateViewLayout(view, params) }
+        applyScrollMaxHeight()
+    }
+
+    private fun applyScrollMaxHeight() {
+        val scrollView = quickPopupScroll ?: return
+        val dm = context.resources.displayMetrics
+        val maxScrollHeightPx = (dm.heightPixels * 0.62f).toInt()
+            .coerceAtLeast((MIN_SCROLL_HEIGHT_DP * dm.density).toInt())
+        scrollView.post {
+            val lp = scrollView.layoutParams ?: return@post
+            val contentHeight = scrollView.getChildAt(0)?.height ?: scrollView.height
+            val targetH = if (contentHeight > maxScrollHeightPx) {
+                maxScrollHeightPx
+            } else {
+                WindowManager.LayoutParams.WRAP_CONTENT
+            }
+            if (lp.height != targetH) {
+                lp.height = targetH
+                scrollView.layoutParams = lp
+                scrollView.requestLayout()
+            }
+        }
+    }
+
     fun setHiddenForColorPick(hidden: Boolean) {
+        // Keep instant (no animation) so pixel sampling never captures the popup or waits
         quickSettingsView?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
     }
 
@@ -83,6 +123,7 @@ class QuickSettingsPopupController(
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
     fun show() {
         if (quickSettingsView != null) return
+        isClosing = false
         val view = LayoutInflater.from(context).inflate(R.layout.view_quick_settings_popup, null)
         quickSettingsView = view
 
@@ -91,7 +132,6 @@ class QuickSettingsPopupController(
             (QUICK_POPUP_WIDTH_DP * dm.density).toInt(),
             (dm.widthPixels - 24).coerceAtLeast(1)
         )
-        val maxScrollHeightPx = (QUICK_POPUP_MAX_HEIGHT_DP * dm.density).toInt()
 
         val params = WindowManager.LayoutParams(
             popupWidthPx,
@@ -102,13 +142,13 @@ class QuickSettingsPopupController(
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = ((dm.widthPixels - popupWidthPx) / 2).coerceAtLeast(12)
-            y = (dm.heightPixels / 6).coerceAtLeast(48)
+            y = (dm.heightPixels / 10).coerceAtLeast(24)
         }
         quickSettingsParams = params
 
         val header = view.findViewById<LinearLayout>(R.id.quickPopupHeader)
         val scrollView = view.findViewById<ScrollView>(R.id.quickPopupScroll)
-        val btnClose = view.findViewById<TextView>(R.id.btnQuickClose)
+        val btnClose = view.findViewById<ImageView>(R.id.btnQuickClose)
         val btnProfile1 = view.findViewById<TextView>(R.id.btnProfile1)
         val btnProfile2 = view.findViewById<TextView>(R.id.btnProfile2)
         val btnProfile3 = view.findViewById<TextView>(R.id.btnProfile3)
@@ -134,19 +174,12 @@ class QuickSettingsPopupController(
         val btnPixelActionBurst = view.findViewById<TextView>(R.id.btnPixelActionBurst)
         val btnApply = view.findViewById<TextView>(R.id.btnQuickApply)
 
+        quickPopupScroll = scrollView
         viewQuickPixelSwatch = swatchView
         tvQuickPixelHex = tvPixelHex
 
         OverlayWindowHelper.attachOverlayDragListener(windowManager, header, view, params, onTap = null)
-
-        scrollView.post {
-            if (scrollView.height > maxScrollHeightPx) {
-                val lp = scrollView.layoutParams
-                lp.height = maxScrollHeightPx
-                scrollView.layoutParams = lp
-                scrollView.requestLayout()
-            }
-        }
+        applyScrollMaxHeight()
 
         var selectedStopMode = PresetRepository.activeConfig.stopCondition.mode
         var selectedPixelMode = (PresetRepository.activeConfig.pixelTrigger ?: PixelTriggerConfig()).mode
@@ -416,6 +449,7 @@ class QuickSettingsPopupController(
         btnClose.setOnClickListener { close() }
 
         windowManager.addView(view, params)
+        OverlayAnimHelper.animatePopupIn(view, OverlayAnimHelper.POPUP_DURATION_MS)
     }
 
     private fun setQuickPopupFocusable(focusable: Boolean, targetEdit: View?) {
@@ -444,19 +478,39 @@ class QuickSettingsPopupController(
         }
     }
 
-    fun close() {
-        quickSettingsView?.let {
-            setQuickPopupFocusable(false, null)
-            runCatching { windowManager.removeView(it) }
+    fun close(immediate: Boolean = false) {
+        val view = quickSettingsView ?: return
+        if (isClosing && !immediate) return
+        setQuickPopupFocusable(false, null)
+        if (immediate) {
+            view.animate().cancel()
+            runCatching { windowManager.removeView(view) }
+            if (quickSettingsView === view) {
+                quickSettingsView = null
+                quickSettingsParams = null
+                quickPopupScroll = null
+                viewQuickPixelSwatch = null
+                tvQuickPixelHex = null
+            }
+            isClosing = false
+            return
         }
-        quickSettingsView = null
-        quickSettingsParams = null
-        viewQuickPixelSwatch = null
-        tvQuickPixelHex = null
+        isClosing = true
+        OverlayAnimHelper.animatePopupOut(view, OverlayAnimHelper.POPUP_DURATION_MS) {
+            runCatching { windowManager.removeView(view) }
+            if (quickSettingsView === view) {
+                quickSettingsView = null
+                quickSettingsParams = null
+                quickPopupScroll = null
+                viewQuickPixelSwatch = null
+                tvQuickPixelHex = null
+            }
+            isClosing = false
+        }
     }
 
     companion object {
-        private const val QUICK_POPUP_WIDTH_DP = 316
-        private const val QUICK_POPUP_MAX_HEIGHT_DP = 460
+        private const val QUICK_POPUP_WIDTH_DP = 320
+        private const val MIN_SCROLL_HEIGHT_DP = 180
     }
 }

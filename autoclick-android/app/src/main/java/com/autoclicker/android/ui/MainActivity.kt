@@ -21,6 +21,7 @@ import com.autoclicker.android.model.StopConditionType
 import com.autoclicker.android.model.VolumeTriggerMode
 import com.autoclicker.android.service.AutoClickAccessibilityService
 import com.autoclicker.android.service.FloatingOverlayService
+import com.autoclicker.android.service.OverlayAnimHelper
 import com.autoclicker.android.util.AppUpdater
 import kotlin.concurrent.thread
 
@@ -29,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private var pendingUpdate: AppUpdater.UpdateInfo? = null
     private var isDownloadingUpdate = false
+    private var isAdvancedExpanded = false
 
     private val savePresetLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -102,6 +104,10 @@ class MainActivity : AppCompatActivity() {
         binding.btnBurst50.setOnClickListener { binding.etBurstCount.setText("50") }
         binding.btnBurst100.setOnClickListener { binding.etBurstCount.setText("100") }
 
+        binding.btnToggleAdvanced.setOnClickListener {
+            toggleAdvancedSection()
+        }
+
         binding.swBatteryGuard.setOnCheckedChangeListener { _, _ ->
             syncUiToConfig()
         }
@@ -160,6 +166,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun toggleAdvancedSection() {
+        isAdvancedExpanded = !isAdvancedExpanded
+        val content = binding.layoutAdvancedContent
+        val dur = OverlayAnimHelper.effectiveDuration(this, OverlayAnimHelper.SHORT_DURATION_MS)
+        binding.ivAdvancedChevron.setImageResource(
+            if (isAdvancedExpanded) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down
+        )
+        content.animate().cancel()
+        if (isAdvancedExpanded) {
+            content.visibility = View.VISIBLE
+            if (dur <= 0L) {
+                content.alpha = 1f
+            } else {
+                content.alpha = 0f
+                content.animate().alpha(1f).setDuration(dur).start()
+            }
+        } else {
+            if (dur <= 0L) {
+                content.visibility = View.GONE
+            } else {
+                content.animate()
+                    .alpha(0f)
+                    .setDuration(dur)
+                    .withEndAction {
+                        if (!isAdvancedExpanded) content.visibility = View.GONE
+                    }
+                    .start()
+            }
+        }
+    }
+
     private fun checkForUpdates(silent: Boolean) {
         thread(name = "AutoClick-UpdateCheck") {
             val info = AppUpdater.checkLatestRelease(AppUpdater.CURRENT_VERSION)
@@ -172,7 +209,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (info.hasUpdate && info.downloadUrl.isNotBlank()) {
                     pendingUpdate = info
-                    binding.tvUpdateMessage.text = "🎉 Có bản mới ${info.tagName}!"
+                    binding.tvUpdateMessage.text = "Có bản mới ${info.tagName}"
                     binding.btnUpdateNow.isEnabled = true
                     binding.btnUpdateNow.text = "Cập nhật ngay"
                     binding.pbUpdateDownload.visibility = View.GONE
@@ -202,7 +239,7 @@ class MainActivity : AppCompatActivity() {
                 val apkFile = AppUpdater.downloadApk(this, info.downloadUrl) { pct ->
                     runOnUiThread {
                         binding.pbUpdateDownload.progress = pct
-                        binding.tvUpdateMessage.text = "⬇ Đang tải ${info.tagName}... $pct%"
+                        binding.tvUpdateMessage.text = "Đang tải ${info.tagName}... $pct%"
                     }
                 }
                 runOnUiThread {
@@ -384,8 +421,8 @@ class MainActivity : AppCompatActivity() {
             if (hasAcc) R.drawable.bg_status_dot_on else R.drawable.bg_status_dot_off
         )
         binding.tvAccessibilityStatus.text =
-            if (hasAcc) "Dịch vụ Trợ năng: Đang hoạt động"
-            else "Dịch vụ Trợ năng: Chưa bật"
+            if (hasAcc) "Trợ năng: Đang hoạt động"
+            else "Trợ năng: Chưa bật"
         binding.tvAccessibilityStatus.setTextColor(
             getColor(if (hasAcc) R.color.accent_green else R.color.text_primary)
         )
@@ -393,23 +430,61 @@ class MainActivity : AppCompatActivity() {
         binding.btnGrantAccessibility.backgroundTintList = ColorStateList.valueOf(
             getColor(if (hasAcc) R.color.surface_elevated else R.color.accent_cyan)
         )
+        binding.btnGrantAccessibility.setTextColor(
+            getColor(if (hasAcc) R.color.text_primary else R.color.accent_cyan_text)
+        )
 
         binding.viewOverlayDot.setBackgroundResource(
             if (hasOverlay) R.drawable.bg_status_dot_on else R.drawable.bg_status_dot_off
         )
         binding.tvOverlayStatus.text =
-            if (hasOverlay) "Quyền hiển thị nổi: Đã cấp"
-            else "Quyền hiển thị nổi: Chưa cấp"
+            if (hasOverlay) "Hiển thị nổi: Đã cấp"
+            else "Hiển thị nổi: Chưa cấp"
         binding.tvOverlayStatus.setTextColor(
             getColor(if (hasOverlay) R.color.accent_green else R.color.text_primary)
         )
 
         val running = FloatingOverlayService.isServiceRunning
-        binding.btnToggleOverlay.text =
-            if (running) "■ TẮT THANH ĐIỀU KHIỂN NỔI"
-            else "BẬT THANH ĐIỀU KHIỂN NỔI"
-        binding.btnToggleOverlay.backgroundTintList = ColorStateList.valueOf(
-            getColor(if (running) R.color.accent_red else R.color.accent_cyan)
-        )
+        when {
+            running -> {
+                binding.layoutHeroStatusBadge.setBackgroundResource(R.drawable.bg_status_badge_running)
+                binding.ivHeroStatusIcon.setImageResource(R.drawable.ic_play)
+                binding.ivHeroStatusIcon.setColorFilter(getColor(R.color.accent_green))
+                binding.tvHeroStatus.text = "Đang bật thanh nổi"
+                binding.tvHeroStatus.setTextColor(getColor(R.color.accent_green))
+
+                binding.btnToggleOverlay.text = "TẮT THANH ĐIỀU KHIỂN NỔI"
+                binding.btnToggleOverlay.setIconResource(R.drawable.ic_stop)
+                binding.btnToggleOverlay.setTextColor(0xFFFFFFFF.toInt())
+                binding.btnToggleOverlay.iconTint = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+                binding.btnToggleOverlay.backgroundTintList = ColorStateList.valueOf(getColor(R.color.accent_red))
+            }
+            !hasAcc || !hasOverlay -> {
+                binding.layoutHeroStatusBadge.setBackgroundResource(R.drawable.bg_status_badge_warning)
+                binding.ivHeroStatusIcon.setImageResource(R.drawable.ic_warning)
+                binding.ivHeroStatusIcon.setColorFilter(getColor(R.color.accent_amber))
+                binding.tvHeroStatus.text = "Thiếu quyền hệ thống"
+                binding.tvHeroStatus.setTextColor(getColor(R.color.accent_amber))
+
+                binding.btnToggleOverlay.text = "BẬT THANH ĐIỀU KHIỂN NỔI"
+                binding.btnToggleOverlay.setIconResource(R.drawable.ic_play)
+                binding.btnToggleOverlay.setTextColor(getColor(R.color.accent_cyan_text))
+                binding.btnToggleOverlay.iconTint = ColorStateList.valueOf(getColor(R.color.accent_cyan_text))
+                binding.btnToggleOverlay.backgroundTintList = ColorStateList.valueOf(getColor(R.color.accent_cyan))
+            }
+            else -> {
+                binding.layoutHeroStatusBadge.setBackgroundResource(R.drawable.bg_status_badge_idle)
+                binding.ivHeroStatusIcon.setImageResource(R.drawable.ic_stop)
+                binding.ivHeroStatusIcon.setColorFilter(getColor(R.color.text_muted))
+                binding.tvHeroStatus.text = "Đã dừng • Sẵn sàng"
+                binding.tvHeroStatus.setTextColor(getColor(R.color.text_secondary))
+
+                binding.btnToggleOverlay.text = "BẬT THANH ĐIỀU KHIỂN NỔI"
+                binding.btnToggleOverlay.setIconResource(R.drawable.ic_play)
+                binding.btnToggleOverlay.setTextColor(getColor(R.color.accent_cyan_text))
+                binding.btnToggleOverlay.iconTint = ColorStateList.valueOf(getColor(R.color.accent_cyan_text))
+                binding.btnToggleOverlay.backgroundTintList = ColorStateList.valueOf(getColor(R.color.accent_cyan))
+            }
+        }
     }
 }
