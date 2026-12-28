@@ -72,7 +72,7 @@ class TargetOverlayController(
         isTargetsLocked = !isTargetsLocked
         onLockChanged(isTargetsLocked)
         applyTargetOverlayStates()
-        val msg = if (isTargetsLocked) "🔒 Đã khóa vị trí tâm ngắm" else "🔓 Đã mở khóa tâm ngắm"
+        val msg = if (isTargetsLocked) "Đã khóa vị trí tâm ngắm" else "Đã mở khóa tâm ngắm"
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 

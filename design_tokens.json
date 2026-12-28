@@ -1,0 +1,53 @@
+{
+  "version": "1.5.0",
+  "colors": {
+    "bg_base": "#090D16",
+    "bg_surface": "#111827",
+    "bg_elevated": "#182235",
+    "bg_input": "#0B1120",
+    "border_subtle": "#1E293B",
+    "border_input": "#334155",
+    "accent_primary": "#06B6D4",
+    "accent_primary_hover": "#22D3EE",
+    "accent_primary_text": "#062129",
+    "status_running": "#22C55E",
+    "status_running_bg": "#0B2F1D",
+    "status_stopped": "#EF4444",
+    "status_stopped_hover": "#F87171",
+    "status_stopped_bg": "#3B1219",
+    "status_warning": "#F59E0B",
+    "status_warning_hover": "#FBBF24",
+    "status_warning_bg": "#3A2807",
+    "text_primary": "#F8FAFC",
+    "text_secondary": "#CBD5E1",
+    "text_muted": "#94A3B8"
+  },
+  "spacing": {
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16
+  },
+  "radius": {
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "pill": 999
+  },
+  "typography": {
+    "caption": 11,
+    "body": 12,
+    "subtitle": 13,
+    "title": 16,
+    "hero": 18
+  },
+  "touch": {
+    "android_min_dp": 48,
+    "windows_control_height": 32
+  },
+  "animation": {
+    "short_ms": 170,
+    "snap_ms": 180,
+    "running_bar_dim_alpha": 0.35
+  }
+}

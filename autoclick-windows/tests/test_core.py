@@ -289,12 +289,13 @@ class TestAutoClickerCore(unittest.TestCase):
             self.assertNotIn("Raid Farm", reloaded.list_names())
 
     def test_updater_version_comparison(self):
-        self.assertEqual(APP_VERSION, "1.4.3")
+        self.assertEqual(APP_VERSION, "1.5.0")
+        self.assertTrue(is_newer_version("v1.5.0", "1.4.3"))
         self.assertTrue(is_newer_version("v1.4.3", "1.4.2"))
         self.assertTrue(is_newer_version("v1.4.2", "1.4.1"))
         self.assertTrue(is_newer_version("v1.4.1", "1.4.0"))
         self.assertTrue(is_newer_version("v2.0.0", "1.4.0"))
-        self.assertFalse(is_newer_version("v1.4.3", "1.4.3"))
+        self.assertFalse(is_newer_version("v1.5.0", "1.5.0"))
         self.assertFalse(is_newer_version("v1.3.0", "1.4.0"))
 
     def test_stop_non_blocking_and_rejects_start_while_worker_alive(self):
@@ -697,6 +698,55 @@ class TestAutoClickerCore(unittest.TestCase):
         t1 = time.perf_counter()
         precise_sleep(1.0, stop_checker=stop.is_set)
         self.assertLess(time.perf_counter() - t1, 0.05)
+
+    def test_design_tokens_sync_and_mini_bar_pos_persistence(self):
+        import ast
+        import json
+
+        # 1. Verify root design_tokens.json matches ui/theme.py fallback verbatim
+        tokens_path = Path(__file__).resolve().parent.parent.parent / "design_tokens.json"
+        self.assertTrue(tokens_path.exists(), "design_tokens.json must exist at repo root")
+        root_tokens = json.loads(tokens_path.read_text(encoding="utf-8"))
+
+        theme_path = Path(__file__).resolve().parent.parent / "ui" / "theme.py"
+        tree = ast.parse(theme_path.read_text(encoding="utf-8"))
+        fallback = None
+        for node in tree.body:
+            target_id = None
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                target_id = node.targets[0].id
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                target_id = node.target.id
+            if target_id == "_DEFAULT_TOKENS" and node.value is not None:
+                fallback = ast.literal_eval(node.value)
+                break
+        self.assertIsNotNone(fallback, "_DEFAULT_TOKENS must be defined in ui/theme.py")
+        self.assertEqual(fallback["colors"], root_tokens["colors"])
+        self.assertEqual(fallback["spacing"], root_tokens["spacing"])
+        self.assertEqual(fallback["radius"], root_tokens["radius"])
+        self.assertEqual(fallback["typography"], root_tokens["typography"])
+        self.assertEqual(fallback["touch"], root_tokens["touch"])
+        self.assertEqual(fallback["animation"], root_tokens["animation"])
+
+        # 2. Verify legacy profiles.json without ui_state loads cleanly and Mini Bar position persists
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "profiles.json"
+            pfile.write_text(
+                json.dumps(
+                    {
+                        "active_profile": "Profile 1",
+                        "profiles": {"Profile 1": AppConfig().to_dict()},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            mgr = ProfileManager(pfile)
+            self.assertIsNone(mgr.get_mini_bar_pos())
+            mgr.set_mini_bar_pos(240, 160)
+
+            reloaded = ProfileManager(pfile)
+            self.assertEqual(reloaded.get_mini_bar_pos(), (240, 160))
+            self.assertEqual(reloaded.get_active_name(), "Profile 1")
 
 
 class BindingTests(unittest.TestCase):

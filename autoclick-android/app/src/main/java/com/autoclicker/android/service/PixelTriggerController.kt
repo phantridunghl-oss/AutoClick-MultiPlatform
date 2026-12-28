@@ -50,7 +50,7 @@ class PixelTriggerController(
     fun showPickColorRequiredToast() {
         Toast.makeText(
             context,
-            "🎨 Chưa lấy màu mẫu! Mở ⚙ Cài đặt nhanh → 🎯 Lấy màu #1 trước khi quét Khớp màu.",
+            "Chưa lấy màu mẫu. Mở Cài đặt nhanh → Lấy màu #1 trước khi quét Khớp màu.",
             Toast.LENGTH_LONG
         ).show()
     }
@@ -180,7 +180,7 @@ class PixelTriggerController(
         onSampleColorPicked(px.targetR, px.targetG, px.targetB)
         Toast.makeText(
             context,
-            "🎨 Đã lấy màu Tâm #1: ${ColorMatcher.formatHexColor(px.targetR, px.targetG, px.targetB)}",
+            "Đã lấy màu Tâm #1: ${ColorMatcher.formatHexColor(px.targetR, px.targetG, px.targetB)}",
             Toast.LENGTH_SHORT
         ).show()
     }
@@ -219,7 +219,7 @@ class PixelTriggerController(
                     stopPixelColorTrigger()
                     Toast.makeText(
                         context,
-                        "⚠ Hệ thống đã dừng quyền quét màu màn hình.",
+                        "Hệ thống đã dừng quyền quét màu màn hình.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -231,10 +231,10 @@ class PixelTriggerController(
         onScanStateChanged(true)
 
         val startMsg = if (pxCfg.mode == PixelTriggerMode.COLOR_CHANGED) {
-            "🎨 Quét đổi màu tại Tâm #1 (${target.x.toInt()}, ${target.y.toInt()})"
+            "Quét đổi màu tại Tâm #1 (${target.x.toInt()}, ${target.y.toInt()})"
         } else {
             val hex = ColorMatcher.formatHexColor(pxCfg.targetR, pxCfg.targetG, pxCfg.targetB)
-            "🎨 Quét khớp màu $hex tại Tâm #1 (${target.x.toInt()}, ${target.y.toInt()})"
+            "Quét khớp màu $hex tại Tâm #1 (${target.x.toInt()}, ${target.y.toInt()})"
         }
         Toast.makeText(context, startMsg, Toast.LENGTH_SHORT).show()
 

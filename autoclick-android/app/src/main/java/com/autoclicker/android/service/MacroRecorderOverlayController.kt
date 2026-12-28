@@ -104,7 +104,7 @@ class MacroRecorderOverlayController(
                     }
                     recordedPoints.add(pt.normalized())
                     lastStepTs = now
-                    tvStatus.text = "🔴 Đang ghi chạm/giữ/vuốt (${recordedPoints.size} bước)"
+                    tvStatus.text = "Đang ghi thao tác (${recordedPoints.size} bước)"
                     true
                 }
                 else -> true
@@ -132,7 +132,7 @@ class MacroRecorderOverlayController(
                         onTargetsSaved()
                         Toast.makeText(
                             context,
-                            "✅ Đã lưu ${recordedPoints.size} bước mới — bấm ▶ để phát lại!",
+                            "Đã lưu ${recordedPoints.size} bước mới. Bấm Chạy để phát lại.",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -142,7 +142,7 @@ class MacroRecorderOverlayController(
                         onTargetsSaved()
                         Toast.makeText(
                             context,
-                            "✅ Đã nối thêm ${recordedPoints.size} bước (tổng ${cfg.targets.size})!",
+                            "Đã nối thêm ${recordedPoints.size} bước (tổng ${cfg.targets.size}).",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -156,7 +156,7 @@ class MacroRecorderOverlayController(
                 onTargetsSaved()
                 Toast.makeText(
                     context,
-                    "✅ Đã ghi ${recordedPoints.size} bước vào kịch bản — bấm ▶ để phát lại!",
+                    "Đã ghi ${recordedPoints.size} bước vào kịch bản. Bấm Chạy để phát lại.",
                     Toast.LENGTH_SHORT
                 ).show()
             }

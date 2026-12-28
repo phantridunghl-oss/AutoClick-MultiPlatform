@@ -1,19 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/miniBubbleRoot"
-    android:layout_width="40dp"
-    android:layout_height="40dp"
+    android:layout_width="@dimen/touch_min"
+    android:layout_height="@dimen/touch_min"
     android:background="@drawable/bg_mini_bubble">
 
-    <TextView
-        android:id="@+id/tvMiniBubbleIcon"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:gravity="center"
-        android:includeFontPadding="false"
-        android:text="⚡"
-        android:textColor="@color/accent_amber"
-        android:textSize="17sp"
-        android:textStyle="bold" />
+    <ImageView
+        android:id="@+id/ivMiniBubbleIcon"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="Mở thanh điều khiển nổi"
+        android:padding="12dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_bolt"
+        android:tint="@color/accent_amber" />
 
 </FrameLayout>

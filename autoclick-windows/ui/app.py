@@ -23,20 +23,26 @@ from core.pixel_scanner import PixelScanner
 from core.profiles import ProfileManager
 from core.ui_queue import AdaptiveUIQueue
 from core.updater import APP_VERSION, check_latest_release, open_release_page
+from ui.icons import get_icon
 from ui.mini_bar import MiniFloatingBar
 from ui.overlay import CountdownOverlay, TargetOverlayManager
 from ui.tabs import BurstTab, MultiTab, PixelTab, SettingsTab, SingleTab
 from ui.target_editor import TargetEditorDialog
 from ui.theme import (
     ACCENT_AMBER,
+    ACCENT_AMBER_BG,
     ACCENT_AMBER_HOVER,
     ACCENT_CYAN,
     ACCENT_CYAN_HOVER,
+    ACCENT_CYAN_TEXT,
     ACCENT_GREEN,
+    ACCENT_GREEN_BG,
     ACCENT_RED,
+    ACCENT_RED_BG,
     ACCENT_RED_HOVER,
     ALL_TABS,
     BG_CARD,
+    BG_ELEVATED,
     BG_INPUT,
     BG_MAIN,
     BORDER_INPUT,
@@ -44,6 +50,7 @@ from ui.theme import (
     BTN_SURFACE,
     BTN_SURFACE_HOVER,
     CARD_RADIUS,
+    RADIUS,
     TAB_BURST,
     TAB_MULTI,
     TAB_PIXEL,
@@ -52,6 +59,7 @@ from ui.theme import (
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
+    TYPOGRAPHY,
     get_font,
     load_tray_icon_image,
     make_option_menu,
@@ -65,13 +73,14 @@ ctk.set_widget_scaling(1.0)
 
 
 class AutoClickerApp(ctk.CTk):
-    """Compact Gaming Widget Windows AutoClicker v1.4.3 (430x470)."""
+    """Control-Panel Windows AutoClicker v1.5.0 (resizable, DPI-friendly)."""
 
     def __init__(self) -> None:
         super().__init__()
         self.title(f"AutoClicker v{APP_VERSION}")
-        self.geometry("430x470")
-        self.minsize(410, 440)
+        self.geometry("470x540")
+        self.minsize(430, 480)
+        self.resizable(True, True)
         self.configure(fg_color=BG_MAIN)
         self._apply_window_icon()
 
@@ -259,99 +268,112 @@ class AutoClickerApp(ctk.CTk):
 
     # ------------------------------------------------------------------ UI Build
     def _build_ui(self) -> None:
-        # 1. Compact Single-Row Header (height = 36px)
-        top_bar = ctk.CTkFrame(
-            self,
-            height=36,
-            fg_color=BG_CARD,
-            border_width=1,
-            border_color=BORDER_SUBTLE,
-            corner_radius=CARD_RADIUS,
-        )
-        top_bar.pack(fill="x", padx=8, pady=(6, 4))
+        # Cache header/hero vector icons
+        self._ico_brand = get_icon("bolt", ACCENT_CYAN, 18)
+        self._ico_play_hero = get_icon("play", ACCENT_CYAN_TEXT, 16)
+        self._ico_stop_hero = get_icon("stop", "#FFFFFF", 15)
+        self._ico_status_idle = get_icon("stop", TEXT_MUTED, 11)
+        self._ico_status_running = get_icon("play", ACCENT_GREEN, 11)
+        self._ico_status_stopped = get_icon("error", ACCENT_RED, 12)
+        self._ico_status_warning = get_icon("warning", ACCENT_AMBER, 12)
+
+        # 1. Borderless Header Bar
+        top_bar = ctk.CTkFrame(self, height=42, fg_color="transparent")
+        top_bar.pack(fill="x", padx=12, pady=(10, 6))
         top_bar.pack_propagate(False)
         self.top_bar = top_bar
 
+        brand_box = ctk.CTkFrame(top_bar, fg_color="transparent")
+        brand_box.pack(side="left")
+        if self._ico_brand is not None:
+            ctk.CTkLabel(brand_box, text="", image=self._ico_brand).pack(side="left", padx=(0, 6))
         ctk.CTkLabel(
-            top_bar,
-            text=f"⚡ AutoClicker v{APP_VERSION}",
+            brand_box,
+            text="AutoClicker",
             text_color=TEXT_PRIMARY,
-            font=get_font("Segoe UI", 12, "bold"),
-        ).pack(side="left", padx=(8, 4))
+            font=get_font("Segoe UI", TYPOGRAPHY["title"], "bold"),
+        ).pack(side="left")
+        ctk.CTkLabel(
+            brand_box,
+            text=f"v{APP_VERSION}",
+            text_color=TEXT_MUTED,
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
+        ).pack(side="left", padx=(6, 0), pady=(2, 0))
 
         self.btn_topmost = ctk.CTkButton(
             top_bar,
-            text="📌 Top",
-            width=48,
-            height=24,
-            corner_radius=7,
-            fg_color=BTN_SURFACE,
+            text="" if get_icon("pin", TEXT_SECONDARY, 14) is not None else "Ghim",
+            image=get_icon("pin", TEXT_SECONDARY, 14),
+            width=30,
+            height=28,
+            corner_radius=RADIUS["sm"],
+            fg_color=BG_CARD,
             hover_color=BTN_SURFACE_HOVER,
             text_color=TEXT_SECONDARY,
             font=get_font("Segoe UI", 10, "bold"),
             command=self._toggle_topmost,
         )
-        self.btn_topmost.pack(side="right", padx=(2, 6))
+        self.btn_topmost.pack(side="right", padx=(3, 0))
 
         ctk.CTkButton(
             top_bar,
-            text="🗕 Mini",
-            width=50,
-            height=24,
-            corner_radius=7,
-            fg_color=BTN_SURFACE,
+            text="" if get_icon("minimize", ACCENT_CYAN, 14) is not None else "Mini",
+            image=get_icon("minimize", ACCENT_CYAN, 14),
+            width=30,
+            height=28,
+            corner_radius=RADIUS["sm"],
+            fg_color=BG_CARD,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
             font=get_font("Segoe UI", 10, "bold"),
             command=self._enter_mini_bar,
-        ).pack(side="right", padx=2)
+        ).pack(side="right", padx=3)
 
         self.btn_check_update = ctk.CTkButton(
             top_bar,
-            text="🔄",
-            width=26,
-            height=24,
-            corner_radius=7,
-            fg_color=BTN_SURFACE,
+            text="" if get_icon("refresh", TEXT_SECONDARY, 14) is not None else "Mới",
+            image=get_icon("refresh", TEXT_SECONDARY, 14),
+            width=30,
+            height=28,
+            corner_radius=RADIUS["sm"],
+            fg_color=BG_CARD,
             hover_color=BTN_SURFACE_HOVER,
-            text_color=TEXT_PRIMARY,
-            font=get_font("Segoe UI", 11),
+            text_color=TEXT_SECONDARY,
             command=lambda: self._check_for_updates(silent=False),
         )
-        self.btn_check_update.pack(side="right", padx=2)
+        self.btn_check_update.pack(side="right", padx=3)
 
         ctk.CTkButton(
             top_bar,
-            text="🗑",
-            width=24,
-            height=24,
-            corner_radius=7,
-            fg_color="#3B1219",
+            text="" if get_icon("trash", "#FECACA", 13) is not None else "Xóa",
+            image=get_icon("trash", "#FECACA", 13),
+            width=28,
+            height=28,
+            corner_radius=RADIUS["sm"],
+            fg_color=ACCENT_RED_BG,
             hover_color=ACCENT_RED,
-            text_color="#FECACA",
-            font=get_font("Segoe UI", 11),
             command=self._delete_current_profile,
-        ).pack(side="right", padx=(1, 3))
+        ).pack(side="right", padx=(2, 6))
 
         ctk.CTkButton(
             top_bar,
-            text="+",
-            width=24,
-            height=24,
-            corner_radius=7,
-            fg_color=BTN_SURFACE,
-            hover_color=ACCENT_CYAN,
+            text="" if get_icon("plus", ACCENT_CYAN, 14) is not None else "+",
+            image=get_icon("plus", ACCENT_CYAN, 14),
+            width=28,
+            height=28,
+            corner_radius=RADIUS["sm"],
+            fg_color=BG_CARD,
+            hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
-            font=get_font("Segoe UI", 13, "bold"),
             command=self._create_new_profile,
-        ).pack(side="right", padx=1)
+        ).pack(side="right", padx=2)
 
         self.cmb_profile = make_option_menu(
             top_bar,
             values=self.profile_mgr.list_names(),
-            width=82,
-            height=24,
-            font_size=11,
+            width=96,
+            height=28,
+            font_size=TYPOGRAPHY["caption"],
             command=self._on_profile_selected,
         )
         self.cmb_profile.pack(side="right", padx=(2, 2))
@@ -359,45 +381,74 @@ class AutoClickerApp(ctk.CTk):
         # Hidden In-App Update Notification Banner
         self.update_banner = ctk.CTkFrame(
             self,
-            height=30,
-            corner_radius=8,
+            height=34,
+            corner_radius=RADIUS["sm"],
             fg_color="#0C2D3E",
-            border_width=1,
-            border_color=ACCENT_CYAN,
+            border_width=0,
         )
         self.lbl_update_msg = ctk.CTkLabel(
             self.update_banner,
             text="",
             text_color="#E0F2FE",
-            font=get_font("Segoe UI", 11, "bold"),
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
         )
-        self.lbl_update_msg.pack(side="left", padx=8, pady=3)
+        self.lbl_update_msg.pack(side="left", padx=10, pady=4)
         self.btn_update_now = ctk.CTkButton(
             self.update_banner,
             text="Tải ngay",
-            width=74,
-            height=22,
+            width=76,
+            height=24,
             corner_radius=6,
             fg_color=ACCENT_AMBER,
             hover_color=ACCENT_AMBER_HOVER,
             text_color=BG_MAIN,
-            font=get_font("Segoe UI", 11, "bold"),
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
             command=self._start_update_download,
         )
-        self.btn_update_now.pack(side="right", padx=6, pady=3)
+        self.btn_update_now.pack(side="right", padx=8, pady=4)
 
-        # 2. Combined Activation & Dual Hotkey Row
-        ctrl_row = ctk.CTkFrame(
+        # 2. Hero Control Panel (Status badge + Click counter + Primary CTA + Hotkey chips)
+        hero = ctk.CTkFrame(
             self,
             fg_color=BG_CARD,
-            border_width=1,
-            border_color=BORDER_SUBTLE,
+            border_width=0,
             corner_radius=CARD_RADIUS,
         )
-        ctrl_row.pack(fill="x", padx=8, pady=(0, 4))
-        ctrl_row.grid_columnconfigure(0, weight=11, uniform="act")
-        ctrl_row.grid_columnconfigure(1, weight=9, uniform="act")
-        ctrl_row.grid_columnconfigure(2, weight=10, uniform="act")
+        hero.pack(fill="x", padx=12, pady=(0, 8))
+
+        status_row = ctk.CTkFrame(hero, fg_color="transparent")
+        status_row.pack(fill="x", padx=12, pady=(12, 8))
+
+        self.status_badge = ctk.CTkFrame(
+            status_row,
+            fg_color=BG_ELEVATED,
+            corner_radius=RADIUS["sm"],
+        )
+        self.status_badge.pack(side="left")
+
+        self.lbl_status_icon = ctk.CTkLabel(
+            self.status_badge,
+            text="",
+            image=self._ico_status_idle,
+        )
+        if self._ico_status_idle is not None:
+            self.lbl_status_icon.pack(side="left", padx=(8, 0), pady=4)
+
+        self.lbl_status = ctk.CTkLabel(
+            self.status_badge,
+            text="Đã dừng • Sẵn sàng",
+            text_color=TEXT_SECONDARY,
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
+        )
+        self.lbl_status.pack(side="left", padx=(6, 10), pady=4)
+
+        self.lbl_stats = ctk.CTkLabel(
+            status_row,
+            text="0 click • 0 chu kỳ",
+            text_color=TEXT_MUTED,
+            font=get_font("Consolas", TYPOGRAPHY["caption"], "bold"),
+        )
+        self.lbl_stats.pack(side="right", pady=4)
 
         self._hotkey_value = "F6"
         self._burst_hotkey_value = ""
@@ -405,76 +456,98 @@ class AutoClickerApp(ctk.CTk):
         self._bind_default_color = BG_INPUT
 
         self.btn_start_stop = ctk.CTkButton(
-            ctrl_row,
-            text="▶ BẮT ĐẦU",
-            height=34,
-            corner_radius=8,
+            hero,
+            text="BẮT ĐẦU",
+            image=self._ico_play_hero,
+            compound="left",
+            height=42,
+            corner_radius=RADIUS["sm"],
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
-            text_color=BG_MAIN,
-            font=get_font("Segoe UI", 12, "bold"),
+            text_color=ACCENT_CYAN_TEXT,
+            font=get_font("Segoe UI", 14, "bold"),
             command=self._toggle_start_stop,
         )
-        self.btn_start_stop.grid(row=0, column=0, sticky="ew", padx=(6, 4), pady=5)
+        self.btn_start_stop.pack(fill="x", padx=12, pady=(0, 8))
+
+        hk_row = ctk.CTkFrame(hero, fg_color="transparent")
+        hk_row.pack(fill="x", padx=12, pady=(0, 12))
+        hk_row.grid_columnconfigure(0, weight=1, uniform="hk")
+        hk_row.grid_columnconfigure(1, weight=1, uniform="hk")
+        hk_row.grid_columnconfigure(2, weight=1, uniform="hk")
 
         self.btn_hotkey = ctk.CTkButton(
-            ctrl_row,
-            text="Auto: [ F6 ]",
-            height=34,
-            corner_radius=8,
+            hk_row,
+            text="Chạy: F6",
+            height=28,
+            corner_radius=RADIUS["sm"],
             fg_color=BG_INPUT,
             hover_color=BTN_SURFACE_HOVER,
             border_width=1,
-            border_color=BORDER_INPUT,
+            border_color=BORDER_SUBTLE,
             text_color=ACCENT_CYAN,
-            font=get_font("Segoe UI", 11, "bold"),
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
             command=lambda: self._begin_bind("main"),
         )
-        self.btn_hotkey.grid(row=0, column=1, sticky="ew", padx=2, pady=5)
+        self.btn_hotkey.grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
         self.btn_burst_hotkey = ctk.CTkButton(
-            ctrl_row,
-            text="Burst: [ — ]",
-            height=34,
-            corner_radius=8,
+            hk_row,
+            text="Burst: —",
+            height=28,
+            corner_radius=RADIUS["sm"],
             fg_color=BG_INPUT,
             hover_color=BTN_SURFACE_HOVER,
             border_width=1,
-            border_color=BORDER_INPUT,
+            border_color=BORDER_SUBTLE,
             text_color=ACCENT_AMBER,
-            font=get_font("Segoe UI", 11, "bold"),
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
             command=lambda: self._begin_bind("burst"),
         )
-        self.btn_burst_hotkey.grid(row=0, column=2, sticky="ew", padx=(4, 6), pady=5)
+        self.btn_burst_hotkey.grid(row=0, column=1, sticky="ew", padx=2)
 
-        # 3. Slim Segmented Tab Selector
+        self.btn_emerg_chip = ctk.CTkButton(
+            hk_row,
+            text="Khẩn: F8",
+            height=28,
+            corner_radius=RADIUS["sm"],
+            fg_color=BG_INPUT,
+            hover_color=BTN_SURFACE_HOVER,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            text_color=ACCENT_RED,
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
+            command=lambda: self._begin_bind("emergency"),
+        )
+        self.btn_emerg_chip.grid(row=0, column=2, sticky="ew", padx=(4, 0))
+
+        # 3. Flat Segmented Tab Selector (no rebuild/flicker on switch)
         self.seg_tabs = ctk.CTkSegmentedButton(
             self,
             values=ALL_TABS,
-            height=28,
-            corner_radius=8,
+            height=34,
+            corner_radius=RADIUS["sm"],
             fg_color=BG_CARD,
             selected_color=ACCENT_CYAN,
             selected_hover_color=ACCENT_CYAN_HOVER,
             unselected_color=BG_CARD,
-            unselected_hover_color=BTN_SURFACE,
+            unselected_hover_color=BG_ELEVATED,
             text_color=TEXT_PRIMARY,
             text_color_disabled=TEXT_MUTED,
-            font=get_font("Segoe UI", 11, "bold"),
+            font=get_font("Segoe UI", TYPOGRAPHY["body"], "bold"),
             command=self._on_tab_changed,
         )
-        self.seg_tabs.pack(fill="x", padx=8, pady=(0, 4))
+        self.seg_tabs.pack(fill="x", padx=12, pady=(0, 8))
         self.seg_tabs.set(TAB_BURST)
 
-        # 4. Main Compact Tab Content Card
+        # 4. Main Flat Tab Content Card
         self.tab_container = ctk.CTkFrame(
             self,
             fg_color=BG_CARD,
-            border_width=1,
-            border_color=BORDER_SUBTLE,
+            border_width=0,
             corner_radius=CARD_RADIUS,
         )
-        self.tab_container.pack(fill="both", expand=True, padx=8, pady=(0, 4))
+        self.tab_container.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         self.tab_container.grid_rowconfigure(0, weight=1)
         self.tab_container.grid_columnconfigure(0, weight=1)
 
@@ -519,33 +592,20 @@ class AutoClickerApp(ctk.CTk):
         )
         self._show_tab(TAB_BURST)
 
-        # 5. Slim Bottom Status Bar
-        footer = ctk.CTkFrame(
-            self,
-            height=24,
-            fg_color=BG_CARD,
-            border_width=1,
-            border_color=BORDER_SUBTLE,
-            corner_radius=8,
-        )
-        footer.pack(fill="x", padx=8, pady=(0, 6))
-        footer.pack_propagate(False)
-
-        self.lbl_status = ctk.CTkLabel(
-            footer,
-            text="● Sẵn sàng",
-            text_color=ACCENT_CYAN,
-            font=get_font("Segoe UI", 11, "bold"),
-        )
-        self.lbl_status.pack(side="left", padx=8)
-
-        self.lbl_stats = ctk.CTkLabel(
-            footer,
-            text="Clicks: 0 | Chu kỳ: 0",
-            text_color=TEXT_SECONDARY,
-            font=get_font("Consolas", 11),
-        )
-        self.lbl_stats.pack(side="right", padx=8)
+    def _set_status(self, kind: str, text: str) -> None:
+        """Update the Hero semantic status badge with consistent color + vector icon + text."""
+        if kind == "running":
+            bg, fg, ico = ACCENT_GREEN_BG, ACCENT_GREEN, self._ico_status_running
+        elif kind == "stopped":
+            bg, fg, ico = ACCENT_RED_BG, ACCENT_RED, self._ico_status_stopped
+        elif kind == "warning":
+            bg, fg, ico = ACCENT_AMBER_BG, ACCENT_AMBER, self._ico_status_warning
+        else:
+            bg, fg, ico = BG_ELEVATED, TEXT_SECONDARY, self._ico_status_idle
+        self.status_badge.configure(fg_color=bg)
+        self.lbl_status.configure(text=text, text_color=fg)
+        if ico is not None:
+            self.lbl_status_icon.configure(image=ico)
 
     # ------------------------------------------------------------ Tab Switching
     def _show_tab(self, name: str) -> None:
@@ -611,18 +671,10 @@ class AutoClickerApp(ctk.CTk):
         self._refresh_app_window_rects()
         self.macro_recorder.start()
         self.multi_tab.set_recording_state(True)
-        self.lbl_status.configure(
-            text="● 🔴 Đang ghi thao tác... (F9 để dừng)",
-            text_color=ACCENT_RED,
-        )
+        self._set_status("stopped", "Đang ghi thao tác (F9 để dừng)")
 
     def _on_macro_step_recorded(self, _step: TargetPoint, count: int) -> None:
-        self._enqueue_ui(
-            lambda c=count: self.lbl_status.configure(
-                text=f"● 🔴 Đang ghi: {c} bước (F9 dừng)",
-                text_color=ACCENT_RED,
-            )
-        )
+        self._enqueue_ui(lambda c=count: self._set_status("stopped", f"Đang ghi: {c} bước (F9 dừng)"))
 
     def _on_macro_recording_stopped(self, recorded: List[TargetPoint]) -> None:
         def _finish() -> None:
@@ -631,17 +683,14 @@ class AutoClickerApp(ctk.CTk):
                 self.config_data.targets.extend(recorded)
                 self._refresh_target_list()
                 self._show_tab(TAB_MULTI)
-                self.lbl_status.configure(
-                    text=f"● Đã ghi {len(recorded)} bước!",
-                    text_color=ACCENT_GREEN,
-                )
+                self._set_status("running", f"Đã ghi {len(recorded)} bước")
             else:
-                self.lbl_status.configure(text="● Đã dừng ghi (0 bước)", text_color=ACCENT_CYAN)
+                self._set_status("idle", "Đã dừng ghi (0 bước)")
 
         self._enqueue_ui(_finish)
 
     def _pick_pixel_sample(self) -> None:
-        self.lbl_status.configure(text="● Click điểm cần quét màu...", text_color=ACCENT_AMBER)
+        self._set_status("warning", "Click điểm cần quét màu...")
 
         def _cb(x: int, y: int) -> None:
             rgb = self.pixel_scanner.grab_pixel(x, y)
@@ -653,15 +702,9 @@ class AutoClickerApp(ctk.CTk):
                     self.config_data.pixel_trigger.target_r = r
                     self.config_data.pixel_trigger.target_g = g
                     self.config_data.pixel_trigger.target_b = b
-                    self.lbl_status.configure(
-                        text=f"● Mẫu ({x},{y}) RGB({r},{g},{b})",
-                        text_color=ACCENT_CYAN,
-                    )
+                    self._set_status("idle", f"Mẫu ({x},{y}) RGB({r},{g},{b})")
                 else:
-                    self.lbl_status.configure(
-                        text=f"● Đã chọn ({x},{y})",
-                        text_color=ACCENT_AMBER,
-                    )
+                    self._set_status("warning", f"Đã chọn ({x},{y})")
 
             self._enqueue_ui(_finish)
 
@@ -677,10 +720,7 @@ class AutoClickerApp(ctk.CTk):
             messagebox.showerror("Lỗi", "Thông số quét màu không hợp lệ.")
             return
         if not self.engine.start_pixel_trigger(cfg) and self.engine.has_live_worker:
-            self.lbl_status.configure(
-                text="● Đang dừng tác vụ cũ, vui lòng thử lại...",
-                text_color=ACCENT_AMBER,
-            )
+            self._set_status("warning", "Đang dừng tác vụ cũ, vui lòng thử lại...")
 
     # ------------------------------------------------------------ Target CRUD
     def _refresh_target_list(self) -> None:
@@ -708,13 +748,13 @@ class AutoClickerApp(ctk.CTk):
         TargetEditorDialog(self, None, _on_save, self._request_pick_location)
 
     def _pick_and_add_target(self) -> None:
-        self.lbl_status.configure(text="● Click màn hình để thêm điểm...")
+        self._set_status("warning", "Click màn hình để thêm điểm...")
 
         def _cb(x: int, y: int) -> None:
             def _finish() -> None:
                 self.config_data.targets.append(TargetPoint(x=x, y=y))
                 self._refresh_target_list()
-                self.lbl_status.configure(text=f"● Đã thêm ({x}, {y})")
+                self._set_status("idle", f"Đã thêm ({x}, {y})")
 
             self._enqueue_ui(_finish)
 
@@ -754,24 +794,24 @@ class AutoClickerApp(ctk.CTk):
         self.hotkeys.request_pick_location(callback)
 
     def _pick_single_location(self) -> None:
-        self.lbl_status.configure(text="● Click chọn tọa độ Single...")
+        self._set_status("warning", "Click chọn tọa độ...")
 
         def _cb(x: int, y: int) -> None:
             def _finish() -> None:
                 self.single_tab.set_fixed_pos(x, y)
-                self.lbl_status.configure(text=f"● Đã chọn ({x}, {y})")
+                self._set_status("idle", f"Đã chọn ({x}, {y})")
 
             self._enqueue_ui(_finish)
 
         self._request_pick_location(_cb)
 
     def _pick_burst_location(self) -> None:
-        self.lbl_status.configure(text="● Click chọn tọa độ Burst...")
+        self._set_status("warning", "Click chọn tọa độ Burst...")
 
         def _cb(x: int, y: int) -> None:
             def _finish() -> None:
                 self.burst_tab.set_fixed_pos(x, y)
-                self.lbl_status.configure(text=f"● Burst ({x}, {y})")
+                self._set_status("idle", f"Burst ({x}, {y})")
 
             self._enqueue_ui(_finish)
 
@@ -781,21 +821,27 @@ class AutoClickerApp(ctk.CTk):
     def _refresh_bind_buttons(self) -> None:
         hk_main = format_binding_label(self._hotkey_value)
         hk_burst = format_binding_label(self._burst_hotkey_value) if self._burst_hotkey_value else "—"
+        hk_emerg = format_binding_label(self._emergency_stop_value)
         self.btn_hotkey.configure(
-            text=f"Auto: [ {hk_main} ]",
+            text=f"Chạy: {hk_main}",
             fg_color=self._bind_default_color,
             text_color=ACCENT_CYAN,
         )
         self.btn_burst_hotkey.configure(
-            text=f"Burst: [ {hk_burst} ]",
+            text=f"Burst: {hk_burst}",
             fg_color=self._bind_default_color,
             text_color=ACCENT_AMBER,
         )
+        if hasattr(self, "btn_emerg_chip"):
+            self.btn_emerg_chip.configure(
+                text=f"Khẩn: {hk_emerg}",
+                fg_color=self._bind_default_color,
+                text_color=ACCENT_RED,
+            )
         if hasattr(self, "settings_tab"):
-            hk_emerg = format_binding_label(self._emergency_stop_value)
             self.settings_tab.set_emergency_hotkey_label(
                 text=f"[ {hk_emerg} ]",
-                fg_color=BG_CARD,
+                fg_color=BG_INPUT,
                 text_color=ACCENT_RED,
             )
         self._update_start_button_label()
@@ -809,6 +855,8 @@ class AutoClickerApp(ctk.CTk):
         elif target == "burst":
             self.btn_burst_hotkey.configure(text="Nhấn phím...", fg_color=ACCENT_AMBER, text_color=BG_MAIN)
         else:
+            if hasattr(self, "btn_emerg_chip"):
+                self.btn_emerg_chip.configure(text="Nhấn phím...", fg_color=ACCENT_AMBER, text_color=BG_MAIN)
             self.settings_tab.set_emergency_hotkey_label(
                 text="Nhấn phím...",
                 fg_color=ACCENT_AMBER,
@@ -878,10 +926,7 @@ class AutoClickerApp(ctk.CTk):
         self._update_start_button_label(False)
         self._sync_mini_bar()
         label = format_binding_label(self._emergency_stop_value)
-        self.lbl_status.configure(
-            text=f"● 🛑 Đã dừng khẩn cấp ({label})",
-            text_color=ACCENT_RED,
-        )
+        self._set_status("stopped", f"Đã dừng khẩn cấp ({label})")
 
     def _on_hotkey_press(self) -> None:
         self._enqueue_ui(self._handle_hotkey_press_ui)
@@ -893,7 +938,7 @@ class AutoClickerApp(ctk.CTk):
         try:
             cfg = self._collect_config_from_ui()
         except ValueError:
-            self.lbl_status.configure(text="● Lỗi thông số nhập", text_color=ACCENT_RED)
+            self._set_status("stopped", "Lỗi thông số nhập")
             return
 
         if self._active_tab == TAB_PIXEL:
@@ -914,10 +959,7 @@ class AutoClickerApp(ctk.CTk):
                 return
             started = self.engine.start(cfg)
         if not started and self.engine.has_live_worker:
-            self.lbl_status.configure(
-                text="● Đang dừng tác vụ cũ, vui lòng thử lại...",
-                text_color=ACCENT_AMBER,
-            )
+            self._set_status("warning", "Đang dừng tác vụ cũ, vui lòng thử lại...")
 
     def _handle_hotkey_release_ui(self) -> None:
         if (
@@ -935,10 +977,7 @@ class AutoClickerApp(ctk.CTk):
             return
         run_cfg = self._with_mouse_safety_countdown(cfg, force_burst=True) if from_mouse else cfg
         if not self.engine.trigger_burst(run_cfg) and self.engine.has_live_worker:
-            self.lbl_status.configure(
-                text="● Đang dừng tác vụ cũ, vui lòng thử lại...",
-                text_color=ACCENT_AMBER,
-            )
+            self._set_status("warning", "Đang dừng tác vụ cũ, vui lòng thử lại...")
 
     def _toggle_start_stop(self) -> None:
         if self.engine.is_running:
@@ -955,27 +994,17 @@ class AutoClickerApp(ctk.CTk):
             run_cfg = self._with_mouse_safety_countdown(cfg, force_burst=False)
             started = self.engine.start(run_cfg)
         if not started and self.engine.has_live_worker:
-            self.lbl_status.configure(
-                text="● Đang dừng tác vụ cũ, vui lòng thử lại...",
-                text_color=ACCENT_AMBER,
-            )
+            self._set_status("warning", "Đang dừng tác vụ cũ, vui lòng thử lại...")
 
     def _on_input_blocked(self, message: str) -> None:
-        self._enqueue_ui(
-            lambda m=message: self.lbl_status.configure(
-                text=f"● ⚠ {m}",
-                text_color=ACCENT_RED,
-            )
-        )
+        self._enqueue_ui(lambda m=message: self._set_status("warning", m))
 
     def _on_engine_state(self, running: bool, status_text: str) -> None:
         def _update() -> None:
             is_warning = ("quyền admin" in status_text) or ("⚠" in status_text)
-            color = ACCENT_RED if is_warning else (ACCENT_GREEN if running else ACCENT_CYAN)
-            self.lbl_status.configure(
-                text=f"● {status_text}",
-                text_color=color,
-            )
+            clean_text = status_text.replace("⚠", "").strip()
+            kind = "warning" if is_warning else ("running" if running else "idle")
+            self._set_status(kind, clean_text)
             self._update_start_button_label(running)
             if hasattr(self, "pixel_tab"):
                 self.pixel_tab.set_running_state(running)
@@ -984,7 +1013,7 @@ class AutoClickerApp(ctk.CTk):
         self._enqueue_ui(_update)
 
     def _on_engine_stats(self, clicks: int, cycles: int) -> None:
-        self._enqueue_ui(lambda: self.lbl_stats.configure(text=f"Clicks: {clicks} | Chu kỳ: {cycles}"))
+        self._enqueue_ui(lambda: self.lbl_stats.configure(text=f"{clicks} click • {cycles} chu kỳ"))
 
     def _on_burst_progress(self, current: int, total: int) -> None:
         self._enqueue_ui(lambda c=current, t=total: self.burst_tab.update_progress(c, t))
@@ -996,17 +1025,19 @@ class AutoClickerApp(ctk.CTk):
         is_run = self.engine.is_running if running is None else running
         if is_run:
             self.btn_start_stop.configure(
-                text="■ DỪNG",
+                text="DỪNG",
+                image=self._ico_stop_hero,
                 fg_color=ACCENT_RED,
                 hover_color=ACCENT_RED_HOVER,
                 text_color="#FFFFFF",
             )
         else:
             self.btn_start_stop.configure(
-                text="▶ BẮT ĐẦU",
+                text="BẮT ĐẦU",
+                image=self._ico_play_hero,
                 fg_color=ACCENT_CYAN,
                 hover_color=ACCENT_CYAN_HOVER,
-                text_color=BG_MAIN,
+                text_color=ACCENT_CYAN_TEXT,
             )
 
     # ------------------------------------------------------------ Updater, Profiles & Window Lock
@@ -1026,10 +1057,10 @@ class AutoClickerApp(ctk.CTk):
             def _apply() -> None:
                 if info["has_update"] and (info.get("html_url") or info.get("download_url")):
                     self._pending_update = info
-                    self.lbl_update_msg.configure(text=f"🎉 Có bản mới {info['tag_name']}!")
+                    self.lbl_update_msg.configure(text=f"Có bản mới {info['tag_name']}")
                     self.btn_update_now.configure(state="normal", text="Tải ngay")
                     if not self.update_banner.winfo_manager():
-                        self.update_banner.pack(fill="x", padx=8, pady=(0, 4), after=self.top_bar)
+                        self.update_banner.pack(fill="x", padx=12, pady=(0, 6), after=self.top_bar)
                 elif not silent:
                     messagebox.showinfo(
                         "Kiểm tra cập nhật", f"Bạn đang dùng phiên bản mới nhất (v{APP_VERSION})."
@@ -1046,7 +1077,7 @@ class AutoClickerApp(ctk.CTk):
         try:
             open_release_page(url)
             tag = self._pending_update.get("tag_name", "")
-            self.lbl_update_msg.configure(text=f"🌐 Đã mở trang tải {tag}!")
+            self.lbl_update_msg.configure(text=f"Đã mở trang tải {tag}")
         except Exception as exc:
             messagebox.showerror("Lỗi cập nhật", f"Không thể mở trình duyệt: {exc}")
 
@@ -1068,7 +1099,7 @@ class AutoClickerApp(ctk.CTk):
             self._apply_config_to_ui()
             self._sync_active_hotkeys()
             self._sync_mini_bar()
-            self.lbl_status.configure(text=f"● Profile: {name}")
+            self._set_status("idle", f"Profile: {name}")
         except Exception as exc:
             messagebox.showerror("Lỗi Profile", str(exc))
 
@@ -1081,7 +1112,7 @@ class AutoClickerApp(ctk.CTk):
         self._refresh_profile_selector()
         self._apply_config_to_ui()
         self._sync_active_hotkeys()
-        self.lbl_status.configure(text=f"● Profile #{index + 1}: {name}")
+        self._set_status("idle", f"Profile #{index + 1}: {name}")
 
     def _save_current_profile(self) -> None:
         try:
@@ -1091,7 +1122,7 @@ class AutoClickerApp(ctk.CTk):
             return
         name = self.profile_mgr.get_active_name()
         self.profile_mgr.save_profile(name, cfg)
-        self.lbl_status.configure(text=f"● Đã lưu: {name}", text_color=ACCENT_GREEN)
+        self._set_status("running", f"Đã lưu: {name}")
 
     def _create_new_profile(self) -> None:
         dlg = ctk.CTkInputDialog(text="Nhập tên profile mới:", title="Tạo Profile mới")
@@ -1102,7 +1133,7 @@ class AutoClickerApp(ctk.CTk):
             cfg = self._collect_config_from_ui()
             self.profile_mgr.create_profile(name, cfg)
             self._refresh_profile_selector()
-            self.lbl_status.configure(text=f"● Đã tạo: {name}")
+            self._set_status("idle", f"Đã tạo: {name}")
         except Exception as exc:
             messagebox.showerror("Lỗi Profile", str(exc))
 
@@ -1115,7 +1146,7 @@ class AutoClickerApp(ctk.CTk):
         try:
             self.profile_mgr.rename_profile(old_name, new_name)
             self._refresh_profile_selector()
-            self.lbl_status.configure(text=f"● Đã đổi tên: {new_name}")
+            self._set_status("idle", f"Đã đổi tên: {new_name}")
         except Exception as exc:
             messagebox.showerror("Lỗi Profile", str(exc))
 
@@ -1127,7 +1158,7 @@ class AutoClickerApp(ctk.CTk):
             self._refresh_profile_selector()
             self._apply_config_to_ui()
             self._sync_active_hotkeys()
-            self.lbl_status.configure(text=f"● Đã xóa '{cur}' → '{next_name}'")
+            self._set_status("idle", f"Đã xóa '{cur}' → '{next_name}'")
         except Exception as exc:
             messagebox.showwarning("Profile", str(exc))
 
@@ -1135,7 +1166,7 @@ class AutoClickerApp(ctk.CTk):
         getter = getattr(self.engine.backend, "list_open_window_titles", None)
         titles = getter() if getter else []
         self.settings_tab.set_window_titles(titles)
-        self.lbl_status.configure(text=f"● Tìm thấy {len(titles)} cửa sổ")
+        self._set_status("idle", f"Tìm thấy {len(titles)} cửa sổ")
 
     # ------------------------------------------------------------ Presets & Tray
     def _save_preset(self) -> None:
@@ -1151,7 +1182,7 @@ class AutoClickerApp(ctk.CTk):
         )
         if path:
             cfg.save_json(path)
-            self.lbl_status.configure(text="● Đã xuất Preset JSON")
+            self._set_status("running", "Đã xuất Preset JSON")
 
     def _load_preset(self) -> None:
         path = filedialog.askopenfilename(
@@ -1164,7 +1195,7 @@ class AutoClickerApp(ctk.CTk):
             self.config_data = AppConfig.load_json(path)
             self._apply_config_to_ui()
             self._sync_active_hotkeys()
-            self.lbl_status.configure(text="● Đã nhập Preset JSON")
+            self._set_status("running", "Đã nhập Preset JSON")
         except Exception as exc:
             messagebox.showerror("Lỗi tải Preset", str(exc))
 
@@ -1172,9 +1203,19 @@ class AutoClickerApp(ctk.CTk):
         self._topmost_on = enabled
         self.attributes("-topmost", enabled)
         if enabled:
-            self.btn_topmost.configure(fg_color=ACCENT_CYAN, hover_color=ACCENT_CYAN_HOVER, text_color=BG_MAIN)
+            self.btn_topmost.configure(
+                fg_color=ACCENT_CYAN,
+                hover_color=ACCENT_CYAN_HOVER,
+                text_color=ACCENT_CYAN_TEXT,
+                image=get_icon("pin", ACCENT_CYAN_TEXT, 14),
+            )
         else:
-            self.btn_topmost.configure(fg_color=BTN_SURFACE, hover_color=BTN_SURFACE_HOVER, text_color=TEXT_SECONDARY)
+            self.btn_topmost.configure(
+                fg_color=BG_CARD,
+                hover_color=BTN_SURFACE_HOVER,
+                text_color=TEXT_SECONDARY,
+                image=get_icon("pin", TEXT_SECONDARY, 14),
+            )
 
     def _toggle_topmost(self) -> None:
         self._set_topmost(not self._topmost_on)
@@ -1191,6 +1232,8 @@ class AutoClickerApp(ctk.CTk):
                 on_select_profile=self._switch_profile_by_index,
                 profile_names=self.profile_mgr.list_names(),
                 active_profile_name=self.profile_mgr.get_active_name(),
+                initial_pos=self.profile_mgr.get_mini_bar_pos(),
+                on_position_changed=self.profile_mgr.set_mini_bar_pos,
             )
             self.mini_bar.bind("<Configure>", lambda _e: self._refresh_app_window_rects())
         self._sync_mini_bar()
