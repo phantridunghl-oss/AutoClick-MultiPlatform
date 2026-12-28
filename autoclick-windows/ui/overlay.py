@@ -44,6 +44,8 @@ class TargetOverlayManager:
     def __init__(self, root: tk.Misc) -> None:
         self._root = root
         self._windows: List[tk.Toplevel] = []
+        self._last_key: Optional[tuple] = None
+        self._last_running: Optional[bool] = None
 
     def clear(self) -> None:
         for win in self._windows:
@@ -52,12 +54,29 @@ class TargetOverlayManager:
             except Exception:
                 pass
         self._windows.clear()
+        self._last_key = None
+        self._last_running = None
 
     def sync(self, targets: List[TargetPoint], visible: bool, running: bool) -> None:
-        self.clear()
         if not visible or not targets:
+            if self._windows:
+                self.clear()
+            else:
+                self._last_key = (False, ())
+                self._last_running = running
             return
 
+        key = (True, tuple((int(t.x), int(t.y)) for t in targets))
+        if (
+            self._last_key == key
+            and len(self._windows) == len(targets)
+            and all(win.winfo_exists() for win in self._windows)
+        ):
+            if self._last_running != running:
+                self.set_running(running)
+            return
+
+        self.clear()
         alpha = self.RUNNING_ALPHA if running else self.IDLE_ALPHA
         half = MARKER_SIZE // 2
 
@@ -118,6 +137,8 @@ class TargetOverlayManager:
                 self._windows.append(win)
             except Exception:
                 continue
+        self._last_key = key
+        self._last_running = running
 
     def set_running(self, running: bool) -> None:
         alpha = self.RUNNING_ALPHA if running else self.IDLE_ALPHA
@@ -126,6 +147,7 @@ class TargetOverlayManager:
                 win.attributes("-alpha", alpha)
             except Exception:
                 pass
+        self._last_running = running
 
 
 class CountdownOverlay:

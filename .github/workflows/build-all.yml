@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -85,14 +88,26 @@ jobs:
         working-directory: autoclick-android
         run: chmod +x ./gradlew
 
+      - name: Run Android unit tests
+        working-directory: autoclick-android
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK (PR check)
+        if: github.event_name == 'pull_request'
+        working-directory: autoclick-android
+        run: ./gradlew assembleDebug --no-daemon
+
       - name: Decode Keystore
+        if: github.event_name != 'pull_request'
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > /tmp/autoclick.jks
 
       - name: Build Release APK
+        if: github.event_name != 'pull_request'
         working-directory: autoclick-android
         run: KEYSTORE_FILE=/tmp/autoclick.jks ./gradlew assembleRelease --no-daemon
 
       - name: Align and Sign APK (v1/v2/v3)
+        if: github.event_name != 'pull_request'
         working-directory: autoclick-android
         run: |
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
@@ -111,6 +126,7 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --verbose AutoClicker-Android.apk
 
       - name: Upload Android Artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: AutoClicker-Android
@@ -120,7 +136,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [build-windows, build-android]
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write

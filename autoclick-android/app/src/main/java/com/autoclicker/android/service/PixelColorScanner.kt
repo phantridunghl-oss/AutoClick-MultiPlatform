@@ -11,7 +11,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.DisplayMetrics
 import android.view.WindowManager
-import kotlin.math.abs
 
 /**
  * Memory-optimized MediaProjection pixel color sampler for Android 8-15.
@@ -205,11 +204,7 @@ class PixelColorScanner(
     }
 
     companion object {
-        fun rgbMatches(a: Triple<Int, Int, Int>, b: Triple<Int, Int, Int>, tolerance: Int = 15): Boolean {
-            val tol = tolerance.coerceAtLeast(0)
-            return abs(a.first - b.first) <= tol &&
-                abs(a.second - b.second) <= tol &&
-                abs(a.third - b.third) <= tol
-        }
+        fun rgbMatches(a: Triple<Int, Int, Int>, b: Triple<Int, Int, Int>, tolerance: Int = 15): Boolean =
+            com.autoclicker.android.model.ColorMatcher.rgbMatches(a, b, tolerance)
     }
 }
