@@ -6,19 +6,21 @@ from typing import Callable, Optional, Tuple
 import customtkinter as ctk
 
 from core.models import AppConfig, PixelTriggerMode
+from ui.icons import get_icon
 from ui.theme import (
     ACCENT_CYAN,
     ACCENT_CYAN_HOVER,
+    ACCENT_CYAN_TEXT,
     ACCENT_RED,
     ACCENT_RED_HOVER,
-    BG_INPUT,
-    BG_MAIN,
-    BORDER_SUBTLE,
+    BG_ELEVATED,
     BTN_SURFACE,
     BTN_SURFACE_HOVER,
     CTRL_HEIGHT,
+    RADIUS,
     TEXT_MUTED,
     TEXT_PRIMARY,
+    TYPOGRAPHY,
     get_font,
     make_entry,
     make_field_label,
@@ -40,35 +42,41 @@ class PixelTab:
         parent.grid_columnconfigure(0, weight=1, uniform="pcol")
         parent.grid_columnconfigure(1, weight=1, uniform="pcol")
 
-        # Row 0: Sample Coordinate + Color Swatch Strip
-        sample_row = ctk.CTkFrame(parent, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
-        sample_row.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(8, 6))
+        self._ico_pick = get_icon("eyedropper", ACCENT_CYAN, 14)
+        self._ico_scan = get_icon("eyedropper", ACCENT_CYAN_TEXT, 14)
+        self._ico_stop = get_icon("stop", "#FFFFFF", 13)
 
-        self.ent_px_x = make_entry(sample_row, width=54, placeholder_text="X")
-        self.ent_px_x.pack(side="left", padx=(6, 3), pady=5)
-        self.ent_px_y = make_entry(sample_row, width=54, placeholder_text="Y")
-        self.ent_px_y.pack(side="left", padx=(0, 5), pady=5)
+        # Row 0: Sample Coordinate + Color Swatch Strip (flat tonal surface)
+        sample_row = ctk.CTkFrame(parent, fg_color=BG_ELEVATED, border_width=0, corner_radius=RADIUS["sm"])
+        sample_row.grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(12, 8))
+
+        self.ent_px_x = make_entry(sample_row, width=60, placeholder_text="X")
+        self.ent_px_x.pack(side="left", padx=(8, 4), pady=6)
+        self.ent_px_y = make_entry(sample_row, width=60, placeholder_text="Y")
+        self.ent_px_y.pack(side="left", padx=(0, 6), pady=6)
 
         ctk.CTkButton(
             sample_row,
-            text="🎨 Lấy mẫu",
-            width=78,
+            text="Lấy mẫu",
+            image=self._ico_pick,
+            compound="left",
+            width=92,
             height=CTRL_HEIGHT,
-            corner_radius=8,
+            corner_radius=RADIUS["sm"],
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
-            font=get_font("Segoe UI", 11, "bold"),
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
             command=on_pick_sample,
-        ).pack(side="left", padx=2, pady=5)
+        ).pack(side="left", padx=2, pady=6)
 
         self.lbl_pixel_rgb = ctk.CTkLabel(
             sample_row,
             text="#06B6D4",
             text_color=TEXT_PRIMARY,
-            font=get_font("Consolas", 11, "bold"),
+            font=get_font("Consolas", TYPOGRAPHY["caption"], "bold"),
         )
-        self.lbl_pixel_rgb.pack(side="right", padx=(4, 8))
+        self.lbl_pixel_rgb.pack(side="right", padx=(4, 10))
         self.pixel_swatch = ctk.CTkFrame(
             sample_row,
             width=22,
@@ -81,47 +89,49 @@ class PixelTab:
         self.pixel_swatch.pack(side="right", padx=2, pady=6)
 
         # Row 1: Trigger Mode | Tolerance
-        make_field_label(parent, "Chế độ kích hoạt").grid(row=1, column=0, sticky="w", padx=(8, 4), pady=(2, 2))
-        make_field_label(parent, "Sai số màu (±RGB)").grid(row=1, column=1, sticky="w", padx=(4, 8), pady=(2, 2))
+        make_field_label(parent, "Chế độ kích hoạt").grid(row=1, column=0, sticky="w", padx=(12, 6), pady=(2, 2))
+        make_field_label(parent, "Sai số màu (±RGB)").grid(row=1, column=1, sticky="w", padx=(6, 12), pady=(2, 2))
         self.cmb_px_mode = make_option_menu(
             parent,
             values=["Khớp màu mẫu (±RGB)", "Màu tại điểm thay đổi"],
             width=160,
         )
-        self.cmb_px_mode.grid(row=2, column=0, sticky="ew", padx=(8, 4), pady=(0, 8))
+        self.cmb_px_mode.grid(row=2, column=0, sticky="ew", padx=(12, 6), pady=(0, 10))
         self.ent_px_tol = make_entry(parent, width=160, placeholder_text="15")
-        self.ent_px_tol.grid(row=2, column=1, sticky="ew", padx=(4, 8), pady=(0, 8))
+        self.ent_px_tol.grid(row=2, column=1, sticky="ew", padx=(6, 12), pady=(0, 10))
 
         # Row 2: Action | Toggle Scan Button
-        make_field_label(parent, "Hành động khi khớp").grid(row=3, column=0, sticky="w", padx=(8, 4), pady=(2, 2))
-        make_field_label(parent, "Điều khiển quét").grid(row=3, column=1, sticky="w", padx=(4, 8), pady=(2, 2))
+        make_field_label(parent, "Hành động khi khớp").grid(row=3, column=0, sticky="w", padx=(12, 6), pady=(2, 2))
+        make_field_label(parent, "Điều khiển quét").grid(row=3, column=1, sticky="w", padx=(6, 12), pady=(2, 2))
         self.cmb_px_action = make_option_menu(
             parent,
             values=["Bắn Burst Click", "Click tại điểm quét"],
             width=160,
         )
-        self.cmb_px_action.grid(row=4, column=0, sticky="ew", padx=(8, 4), pady=(0, 8))
+        self.cmb_px_action.grid(row=4, column=0, sticky="ew", padx=(12, 6), pady=(0, 10))
         self.btn_pixel_trigger = ctk.CTkButton(
             parent,
-            text="🎨 Quét màu ngay",
+            text="Quét màu ngay",
+            image=self._ico_scan,
+            compound="left",
             height=CTRL_HEIGHT,
-            corner_radius=8,
+            corner_radius=RADIUS["sm"],
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
-            text_color=BG_MAIN,
-            font=get_font("Segoe UI", 12, "bold"),
+            text_color=ACCENT_CYAN_TEXT,
+            font=get_font("Segoe UI", TYPOGRAPHY["body"], "bold"),
             command=on_toggle_trigger,
         )
-        self.btn_pixel_trigger.grid(row=4, column=1, sticky="ew", padx=(4, 8), pady=(0, 8))
+        self.btn_pixel_trigger.grid(row=4, column=1, sticky="ew", padx=(6, 12), pady=(0, 10))
 
         ctk.CTkLabel(
             parent,
-            text="Quét 1×1 pixel tốc độ cao (mss) trên luồng riêng — không gây tụt FPS game.",
+            text="Quét 1×1 pixel trên luồng riêng (mss) — không làm tụt FPS game.",
             text_color=TEXT_MUTED,
-            font=get_font("Segoe UI", 11),
-            wraplength=370,
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"]),
+            wraplength=390,
             justify="left",
-        ).grid(row=5, column=0, columnspan=2, sticky="w", padx=8, pady=(2, 6))
+        ).grid(row=5, column=0, columnspan=2, sticky="w", padx=12, pady=(2, 8))
 
     def set_sample(self, x: int, y: int, rgb: Optional[Tuple[int, int, int]]) -> None:
         set_entry(self.ent_px_x, str(x))
@@ -136,10 +146,11 @@ class PixelTab:
 
     def set_running_state(self, running: bool) -> None:
         self.btn_pixel_trigger.configure(
-            text="■ Dừng quét màu" if running else "🎨 Quét màu ngay",
+            text="Dừng quét màu" if running else "Quét màu ngay",
+            image=self._ico_stop if running else self._ico_scan,
             fg_color=ACCENT_RED if running else ACCENT_CYAN,
             hover_color=ACCENT_RED_HOVER if running else ACCENT_CYAN_HOVER,
-            text_color="#FFFFFF" if running else BG_MAIN,
+            text_color="#FFFFFF" if running else ACCENT_CYAN_TEXT,
         )
 
     def collect_config(self, cfg: AppConfig) -> None:

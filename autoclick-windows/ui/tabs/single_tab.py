@@ -7,20 +7,22 @@ from typing import Callable
 import customtkinter as ctk
 
 from core.models import ActionType, AppConfig, MouseButton
+from ui.icons import get_icon
 from ui.theme import (
     ACCENT_CYAN,
     ACCENT_CYAN_HOVER,
     ACTION_TO_VI,
-    BG_INPUT,
+    BG_ELEVATED,
     BORDER_INPUT,
-    BORDER_SUBTLE,
     BTN_SURFACE,
     BTN_SURFACE_HOVER,
     CTRL_HEIGHT,
     MOUSE_BTN_LABELS,
     MOUSE_BTN_TO_VI,
+    RADIUS,
     SINGLE_ACTION_LABELS,
     TEXT_PRIMARY,
+    TYPOGRAPHY,
     VI_TO_ACTION,
     VI_TO_MOUSE_BTN,
     get_font,
@@ -40,74 +42,75 @@ class SingleTab:
         parent.grid_columnconfigure(1, weight=1, uniform="scol")
 
         # Row 1: Interval (ms) | Long Press Hold (ms)
-        make_field_label(parent, "Khoảng nghỉ (ms)").grid(row=0, column=0, sticky="w", padx=(8, 4), pady=(10, 2))
-        make_field_label(parent, "Giữ Long Press (ms)").grid(row=0, column=1, sticky="w", padx=(4, 8), pady=(10, 2))
+        make_field_label(parent, "Khoảng nghỉ (ms)").grid(row=0, column=0, sticky="w", padx=(12, 6), pady=(14, 2))
+        make_field_label(parent, "Giữ nhấn lâu (ms)").grid(row=0, column=1, sticky="w", padx=(6, 12), pady=(14, 2))
         self.ent_single_interval = make_entry(parent, width=160, placeholder_text="50")
-        self.ent_single_interval.grid(row=1, column=0, sticky="ew", padx=(8, 4), pady=(0, 8))
+        self.ent_single_interval.grid(row=1, column=0, sticky="ew", padx=(12, 6), pady=(0, 10))
         self.ent_single_hold = make_entry(parent, width=160, placeholder_text="200")
-        self.ent_single_hold.grid(row=1, column=1, sticky="ew", padx=(4, 8), pady=(0, 8))
+        self.ent_single_hold.grid(row=1, column=1, sticky="ew", padx=(6, 12), pady=(0, 10))
 
         # Row 2: Mouse Button (VI) | Action Type (VI)
-        make_field_label(parent, "Nút chuột").grid(row=2, column=0, sticky="w", padx=(8, 4), pady=(2, 2))
-        make_field_label(parent, "Thao tác").grid(row=2, column=1, sticky="w", padx=(4, 8), pady=(2, 2))
+        make_field_label(parent, "Nút chuột").grid(row=2, column=0, sticky="w", padx=(12, 6), pady=(2, 2))
+        make_field_label(parent, "Thao tác").grid(row=2, column=1, sticky="w", padx=(6, 12), pady=(2, 2))
         self.cmb_single_btn = make_option_menu(parent, values=MOUSE_BTN_LABELS, width=160)
-        self.cmb_single_btn.grid(row=3, column=0, sticky="ew", padx=(8, 4), pady=(0, 10))
+        self.cmb_single_btn.grid(row=3, column=0, sticky="ew", padx=(12, 6), pady=(0, 12))
         self.cmb_single_action = make_option_menu(parent, values=SINGLE_ACTION_LABELS, width=160)
-        self.cmb_single_action.grid(row=3, column=1, sticky="ew", padx=(4, 8), pady=(0, 10))
+        self.cmb_single_action.grid(row=3, column=1, sticky="ew", padx=(6, 12), pady=(0, 12))
 
-        # Row 3: Position (Con trỏ / Tọa độ X, Y + Pick) on 1 single row
-        make_field_label(parent, "Vị trí Click").grid(row=4, column=0, columnspan=2, sticky="w", padx=8, pady=(2, 2))
-        pos_row = ctk.CTkFrame(parent, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
-        pos_row.grid(row=5, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
+        # Row 3: Position (Con trỏ / Tọa độ X, Y + Pick) on a flat tonal strip
+        make_field_label(parent, "Vị trí click").grid(row=4, column=0, columnspan=2, sticky="w", padx=12, pady=(2, 2))
+        pos_box = ctk.CTkFrame(parent, fg_color=BG_ELEVATED, border_width=0, corner_radius=RADIUS["sm"])
+        pos_box.grid(row=5, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 10))
 
         self.var_single_pos = tk.StringVar(value="current")
+        radio_row = ctk.CTkFrame(pos_box, fg_color="transparent")
+        radio_row.pack(fill="x", padx=10, pady=(8, 4))
         ctk.CTkRadioButton(
-            pos_row,
-            text="Con trỏ",
+            radio_row,
+            text="Con trỏ hiện tại",
             variable=self.var_single_pos,
             value="current",
-            radiobutton_width=15,
-            radiobutton_height=15,
+            radiobutton_width=16,
+            radiobutton_height=16,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             border_color=BORDER_INPUT,
             text_color=TEXT_PRIMARY,
-            font=get_font("Segoe UI", 12),
-            width=72,
-        ).pack(side="left", padx=(8, 4), pady=7)
-
+            font=get_font("Segoe UI", TYPOGRAPHY["body"]),
+        ).pack(side="left", padx=(0, 16))
         ctk.CTkRadioButton(
-            pos_row,
-            text="Tọa độ",
+            radio_row,
+            text="Tọa độ cố định",
             variable=self.var_single_pos,
             value="fixed",
-            radiobutton_width=15,
-            radiobutton_height=15,
+            radiobutton_width=16,
+            radiobutton_height=16,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             border_color=BORDER_INPUT,
             text_color=TEXT_PRIMARY,
-            font=get_font("Segoe UI", 12),
-            width=70,
-        ).pack(side="left", padx=(2, 4), pady=7)
+            font=get_font("Segoe UI", TYPOGRAPHY["body"]),
+        ).pack(side="left")
 
-        self.ent_single_x = make_entry(pos_row, width=54, placeholder_text="X")
-        self.ent_single_x.pack(side="left", padx=2, pady=5)
-        self.ent_single_y = make_entry(pos_row, width=54, placeholder_text="Y")
-        self.ent_single_y.pack(side="left", padx=2, pady=5)
-
+        coord_row = ctk.CTkFrame(pos_box, fg_color="transparent")
+        coord_row.pack(fill="x", padx=10, pady=(2, 8))
+        self.ent_single_x = make_entry(coord_row, width=76, placeholder_text="X")
+        self.ent_single_x.pack(side="left", padx=(0, 6))
+        self.ent_single_y = make_entry(coord_row, width=76, placeholder_text="Y")
+        self.ent_single_y.pack(side="left", padx=(0, 8))
         ctk.CTkButton(
-            pos_row,
-            text="🎯 Pick",
-            width=60,
+            coord_row,
+            text="Chọn điểm",
+            image=get_icon("target", ACCENT_CYAN, 14),
+            compound="left",
             height=CTRL_HEIGHT,
-            corner_radius=8,
+            corner_radius=RADIUS["sm"],
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
-            font=get_font("Segoe UI", 11, "bold"),
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
             command=on_pick_location,
-        ).pack(side="right", padx=(4, 6), pady=5)
+        ).pack(side="right", fill="x", expand=True)
 
     def set_fixed_pos(self, x: int, y: int) -> None:
         self.var_single_pos.set("fixed")

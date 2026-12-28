@@ -1,45 +1,114 @@
-"""Shared theme tokens, cached fonts, label mappings, and widget helpers for Windows UI."""
+"""Shared theme tokens (loaded from design_tokens.json), cached fonts, and widget helpers."""
 from __future__ import annotations
 
+import json
 import logging
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import customtkinter as ctk
 
 from core.models import ActionType, BurstTriggerMode, MouseButton
 
-# Compact Gaming Widget Cyber-Minimalist Palette (v1.4.3)
-BG_MAIN = "#090D16"
-BG_CARD = "#111827"
-BG_INPUT = "#0B1120"
-BORDER_SUBTLE = "#1E293B"
-BORDER_INPUT = "#334155"
+# Canonical fallback matching root design_tokens.json (used in frozen PyInstaller builds)
+_DEFAULT_TOKENS: Dict[str, Any] = {
+    "version": "1.5.0",
+    "colors": {
+        "bg_base": "#090D16",
+        "bg_surface": "#111827",
+        "bg_elevated": "#182235",
+        "bg_input": "#0B1120",
+        "border_subtle": "#1E293B",
+        "border_input": "#334155",
+        "accent_primary": "#06B6D4",
+        "accent_primary_hover": "#22D3EE",
+        "accent_primary_text": "#062129",
+        "status_running": "#22C55E",
+        "status_running_bg": "#0B2F1D",
+        "status_stopped": "#EF4444",
+        "status_stopped_hover": "#F87171",
+        "status_stopped_bg": "#3B1219",
+        "status_warning": "#F59E0B",
+        "status_warning_hover": "#FBBF24",
+        "status_warning_bg": "#3A2807",
+        "text_primary": "#F8FAFC",
+        "text_secondary": "#CBD5E1",
+        "text_muted": "#94A3B8",
+    },
+    "spacing": {"xs": 4, "sm": 8, "md": 12, "lg": 16},
+    "radius": {"sm": 8, "md": 12, "lg": 16, "pill": 999},
+    "typography": {"caption": 11, "body": 12, "subtitle": 13, "title": 16, "hero": 18},
+    "touch": {"android_min_dp": 48, "windows_control_height": 32},
+    "animation": {"short_ms": 170, "snap_ms": 180, "running_bar_dim_alpha": 0.35},
+}
 
-ACCENT_CYAN = "#06B6D4"
-ACCENT_CYAN_HOVER = "#22D3EE"
-ACCENT_AMBER = "#F59E0B"
-ACCENT_AMBER_HOVER = "#FBBF24"
-ACCENT_RED = "#EF4444"
-ACCENT_RED_HOVER = "#F87171"
-ACCENT_GREEN = "#22C55E"
 
-BTN_SURFACE = "#1E293B"
-BTN_SURFACE_HOVER = "#334155"
-TEXT_PRIMARY = "#F8FAFC"
-TEXT_SECONDARY = "#CBD5E1"
-TEXT_MUTED = "#94A3B8"
-CARD_RADIUS = 10
-CTRL_HEIGHT = 28
+def _load_design_tokens() -> Dict[str, Any]:
+    candidates: List[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "design_tokens.json")
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "design_tokens.json")
+        candidates.append(exe_dir / "_internal" / "design_tokens.json")
+    candidates.append(Path(__file__).resolve().parent.parent.parent / "design_tokens.json")
+    for path in candidates:
+        if path.exists():
+            try:
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and "colors" in loaded:
+                    return loaded
+            except Exception:
+                pass
+    return _DEFAULT_TOKENS
 
-# Tab names (Compact Gaming Widget)
-TAB_BURST = "⚡ Burst"
-TAB_SINGLE = "🖱 Single"
-TAB_MULTI = "🎯 Multi"
-TAB_PIXEL = "🎨 Màu"
-TAB_SETTINGS = "⚙ Cài đặt"
+
+TOKENS: Dict[str, Any] = _load_design_tokens()
+COLORS: Dict[str, str] = {**_DEFAULT_TOKENS["colors"], **TOKENS.get("colors", {})}
+SPACING: Dict[str, int] = {**_DEFAULT_TOKENS["spacing"], **TOKENS.get("spacing", {})}
+RADIUS: Dict[str, int] = {**_DEFAULT_TOKENS["radius"], **TOKENS.get("radius", {})}
+TYPOGRAPHY: Dict[str, int] = {**_DEFAULT_TOKENS["typography"], **TOKENS.get("typography", {})}
+TOUCH: Dict[str, int] = {**_DEFAULT_TOKENS["touch"], **TOKENS.get("touch", {})}
+ANIMATION: Dict[str, Any] = {**_DEFAULT_TOKENS["animation"], **TOKENS.get("animation", {})}
+
+# Shared Control-Panel Palette (v1.5.0)
+BG_MAIN = COLORS["bg_base"]
+BG_CARD = COLORS["bg_surface"]
+BG_ELEVATED = COLORS["bg_elevated"]
+BG_INPUT = COLORS["bg_input"]
+BORDER_SUBTLE = COLORS["border_subtle"]
+BORDER_INPUT = COLORS["border_input"]
+
+ACCENT_CYAN = COLORS["accent_primary"]
+ACCENT_CYAN_HOVER = COLORS["accent_primary_hover"]
+ACCENT_CYAN_TEXT = COLORS["accent_primary_text"]
+ACCENT_AMBER = COLORS["status_warning"]
+ACCENT_AMBER_HOVER = COLORS["status_warning_hover"]
+ACCENT_AMBER_BG = COLORS["status_warning_bg"]
+ACCENT_RED = COLORS["status_stopped"]
+ACCENT_RED_HOVER = COLORS["status_stopped_hover"]
+ACCENT_RED_BG = COLORS["status_stopped_bg"]
+ACCENT_GREEN = COLORS["status_running"]
+ACCENT_GREEN_BG = COLORS["status_running_bg"]
+
+BTN_SURFACE = COLORS["border_subtle"]
+BTN_SURFACE_HOVER = COLORS["border_input"]
+TEXT_PRIMARY = COLORS["text_primary"]
+TEXT_SECONDARY = COLORS["text_secondary"]
+TEXT_MUTED = COLORS["text_muted"]
+
+CARD_RADIUS = RADIUS["md"]
+CTRL_HEIGHT = TOUCH["windows_control_height"]
+
+# Tab names (clean, zero emoji)
+TAB_BURST = "Burst"
+TAB_SINGLE = "Đơn"
+TAB_MULTI = "Đa điểm"
+TAB_PIXEL = "Màu"
+TAB_SETTINGS = "Cài đặt"
 ALL_TABS = [TAB_BURST, TAB_SINGLE, TAB_MULTI, TAB_PIXEL, TAB_SETTINGS]
 
 # Human-friendly Vietnamese display labels <-> Canonical Enum values
@@ -83,7 +152,7 @@ BURST_TRIGGER_LABELS = list(BURST_TRIGGER_TO_VI.values())
 _FONT_CACHE: Dict[Tuple[str, int, str], ctk.CTkFont] = {}
 
 
-def get_font(family: str = "Segoe UI", size: int = 11, weight: str = "normal") -> ctk.CTkFont:
+def get_font(family: str = "Segoe UI", size: int = 12, weight: str = "normal") -> ctk.CTkFont:
     """Return a cached CTkFont instance to avoid allocating duplicate Tk font objects."""
     key = (family, int(size), weight)
     font = _FONT_CACHE.get(key)
@@ -159,14 +228,14 @@ def make_entry(parent, width: int = 110, placeholder_text: str = "", height: int
         parent,
         width=width,
         height=height,
-        corner_radius=8,
+        corner_radius=RADIUS["sm"],
         fg_color=BG_INPUT,
         border_width=1,
         border_color=BORDER_INPUT,
         text_color=TEXT_PRIMARY,
         placeholder_text=placeholder_text,
         placeholder_text_color=TEXT_MUTED,
-        font=get_font("Segoe UI", 12),
+        font=get_font("Segoe UI", TYPOGRAPHY["body"]),
     )
 
 
@@ -175,7 +244,7 @@ def make_option_menu(
     values: List[str],
     width: int = 130,
     height: int = CTRL_HEIGHT,
-    font_size: int = 12,
+    font_size: int = TYPOGRAPHY["body"],
     command=None,
 ) -> ctk.CTkOptionMenu:
     return ctk.CTkOptionMenu(
@@ -183,7 +252,7 @@ def make_option_menu(
         values=values,
         width=width,
         height=height,
-        corner_radius=8,
+        corner_radius=RADIUS["sm"],
         fg_color=BG_INPUT,
         button_color=BTN_SURFACE,
         button_hover_color=BTN_SURFACE_HOVER,
@@ -200,7 +269,17 @@ def make_field_label(parent, text: str) -> ctk.CTkLabel:
         parent,
         text=text,
         text_color=TEXT_MUTED,
-        font=get_font("Segoe UI", 11, "bold"),
+        font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
+        anchor="w",
+    )
+
+
+def make_section_label(parent, text: str) -> ctk.CTkLabel:
+    return ctk.CTkLabel(
+        parent,
+        text=text,
+        text_color=TEXT_SECONDARY,
+        font=get_font("Segoe UI", TYPOGRAPHY["subtitle"], "bold"),
         anchor="w",
     )
 

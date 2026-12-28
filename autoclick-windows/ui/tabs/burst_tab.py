@@ -6,16 +6,17 @@ from typing import Callable
 import customtkinter as ctk
 
 from core.models import ActionType, AppConfig, BurstTriggerMode, MouseButton
+from ui.icons import get_icon
 from ui.theme import (
     ACCENT_AMBER,
     ACCENT_AMBER_HOVER,
     ACCENT_CYAN,
     ACCENT_CYAN_HOVER,
     ACTION_TO_VI,
+    BG_ELEVATED,
     BG_INPUT,
     BG_MAIN,
     BORDER_INPUT,
-    BORDER_SUBTLE,
     BTN_SURFACE,
     BTN_SURFACE_HOVER,
     BURST_ACTION_LABELS,
@@ -24,9 +25,11 @@ from ui.theme import (
     CTRL_HEIGHT,
     MOUSE_BTN_LABELS,
     MOUSE_BTN_TO_VI,
+    RADIUS,
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
+    TYPOGRAPHY,
     VI_TO_ACTION,
     VI_TO_BURST_TRIGGER,
     VI_TO_MOUSE_BTN,
@@ -53,113 +56,117 @@ class BurstTab:
 
         # Row 0: Quick preset chips (10x | 50x | 100x) + Count input
         r0 = ctk.CTkFrame(parent, fg_color="transparent")
-        r0.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(8, 4))
-        make_field_label(r0, "Số lượng:").pack(side="left", padx=(0, 6))
+        r0.grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(12, 6))
+        make_field_label(r0, "Số lượng").pack(side="left", padx=(0, 8))
         for n in (10, 50, 100):
             ctk.CTkButton(
                 r0,
                 text=f"{n}x",
-                width=42,
+                width=46,
                 height=CTRL_HEIGHT,
-                corner_radius=8,
-                fg_color=BTN_SURFACE,
+                corner_radius=RADIUS["sm"],
+                fg_color=BG_ELEVATED,
                 hover_color=ACCENT_AMBER,
                 text_color=TEXT_PRIMARY,
-                font=get_font("Segoe UI", 11, "bold"),
+                font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
                 command=lambda val=n: self.set_count(val),
             ).pack(side="left", padx=2)
         self.ent_burst_count = make_entry(r0, width=82, placeholder_text="50")
-        self.ent_burst_count.pack(side="right", fill="x", expand=True, padx=(6, 0))
+        self.ent_burst_count.pack(side="right", fill="x", expand=True, padx=(8, 0))
 
         # Row 1: Delay (ms) | Trigger mode
-        make_field_label(parent, "Độ trễ giữa click (ms)").grid(row=1, column=0, sticky="w", padx=(8, 4), pady=(4, 1))
-        make_field_label(parent, "Kiểu kích hoạt").grid(row=1, column=1, sticky="w", padx=(4, 8), pady=(4, 1))
+        make_field_label(parent, "Độ trễ giữa click (ms)").grid(row=1, column=0, sticky="w", padx=(12, 6), pady=(4, 2))
+        make_field_label(parent, "Kiểu kích hoạt").grid(row=1, column=1, sticky="w", padx=(6, 12), pady=(4, 2))
         self.ent_burst_delay = make_entry(parent, width=160, placeholder_text="0")
-        self.ent_burst_delay.grid(row=2, column=0, sticky="ew", padx=(8, 4), pady=(0, 4))
+        self.ent_burst_delay.grid(row=2, column=0, sticky="ew", padx=(12, 6), pady=(0, 6))
         self.cmb_burst_trigger = make_option_menu(parent, values=BURST_TRIGGER_LABELS, width=160)
-        self.cmb_burst_trigger.grid(row=2, column=1, sticky="ew", padx=(4, 8), pady=(0, 4))
+        self.cmb_burst_trigger.grid(row=2, column=1, sticky="ew", padx=(6, 12), pady=(0, 6))
 
         # Row 2: Mouse Button | Fire Test Burst button
-        make_field_label(parent, "Nút chuột").grid(row=3, column=0, sticky="w", padx=(8, 4), pady=(4, 1))
-        make_field_label(parent, "Thao tác nhanh").grid(row=3, column=1, sticky="w", padx=(4, 8), pady=(4, 1))
+        make_field_label(parent, "Nút chuột").grid(row=3, column=0, sticky="w", padx=(12, 6), pady=(4, 2))
+        make_field_label(parent, "Thao tác nhanh").grid(row=3, column=1, sticky="w", padx=(6, 12), pady=(4, 2))
         self.cmb_burst_btn = make_option_menu(parent, values=MOUSE_BTN_LABELS, width=160)
-        self.cmb_burst_btn.grid(row=4, column=0, sticky="ew", padx=(8, 4), pady=(0, 4))
+        self.cmb_burst_btn.grid(row=4, column=0, sticky="ew", padx=(12, 6), pady=(0, 6))
         ctk.CTkButton(
             parent,
-            text="⚡ Bắn thử",
+            text="Bắn thử",
+            image=get_icon("bolt", BG_MAIN, 14),
+            compound="left",
             height=CTRL_HEIGHT,
-            corner_radius=8,
+            corner_radius=RADIUS["sm"],
             fg_color=ACCENT_AMBER,
             hover_color=ACCENT_AMBER_HOVER,
             text_color=BG_MAIN,
-            font=get_font("Segoe UI", 12, "bold"),
+            font=get_font("Segoe UI", TYPOGRAPHY["body"], "bold"),
             command=on_fire_burst,
-        ).grid(row=4, column=1, sticky="ew", padx=(4, 8), pady=(0, 4))
+        ).grid(row=4, column=1, sticky="ew", padx=(6, 12), pady=(0, 6))
 
         # Row 3: Click Type | Fixed Pos toggle
-        make_field_label(parent, "Loại Click").grid(row=5, column=0, sticky="w", padx=(8, 4), pady=(4, 1))
-        make_field_label(parent, "Vị trí bắn").grid(row=5, column=1, sticky="w", padx=(4, 8), pady=(4, 1))
+        make_field_label(parent, "Loại click").grid(row=5, column=0, sticky="w", padx=(12, 6), pady=(4, 2))
+        make_field_label(parent, "Vị trí bắn").grid(row=5, column=1, sticky="w", padx=(6, 12), pady=(4, 2))
         self.cmb_burst_action = make_option_menu(parent, values=BURST_ACTION_LABELS, width=160)
-        self.cmb_burst_action.grid(row=6, column=0, sticky="ew", padx=(8, 4), pady=(0, 6))
+        self.cmb_burst_action.grid(row=6, column=0, sticky="ew", padx=(12, 6), pady=(0, 8))
 
         self.chk_burst_fixed = ctk.CTkCheckBox(
             parent,
             text="Cố định tọa độ",
-            checkbox_width=16,
-            checkbox_height=16,
+            checkbox_width=18,
+            checkbox_height=18,
             fg_color=ACCENT_CYAN,
             hover_color=ACCENT_CYAN_HOVER,
             border_color=BORDER_INPUT,
             text_color=TEXT_PRIMARY,
-            font=get_font("Segoe UI", 12),
+            font=get_font("Segoe UI", TYPOGRAPHY["body"]),
         )
-        self.chk_burst_fixed.grid(row=6, column=1, sticky="w", padx=(4, 8), pady=(0, 6))
+        self.chk_burst_fixed.grid(row=6, column=1, sticky="w", padx=(6, 12), pady=(0, 8))
 
-        # Row 4: Compact X, Y, Pick strip
-        pos_strip = ctk.CTkFrame(parent, fg_color=BG_INPUT, border_width=1, border_color=BORDER_SUBTLE, corner_radius=8)
-        pos_strip.grid(row=7, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 6))
+        # Row 4: Flat tonal coordinate strip (no border clutter)
+        pos_strip = ctk.CTkFrame(parent, fg_color=BG_ELEVATED, border_width=0, corner_radius=RADIUS["sm"])
+        pos_strip.grid(row=7, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 8))
         ctk.CTkLabel(
             pos_strip,
-            text="Tọa độ Burst:",
+            text="Tọa độ",
             text_color=TEXT_SECONDARY,
-            font=get_font("Segoe UI", 11),
-        ).pack(side="left", padx=(8, 6), pady=5)
-        self.ent_burst_x = make_entry(pos_strip, width=66, placeholder_text="X")
-        self.ent_burst_x.pack(side="left", padx=2, pady=4)
-        self.ent_burst_y = make_entry(pos_strip, width=66, placeholder_text="Y")
-        self.ent_burst_y.pack(side="left", padx=2, pady=4)
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
+        ).pack(side="left", padx=(10, 8), pady=6)
+        self.ent_burst_x = make_entry(pos_strip, width=68, placeholder_text="X")
+        self.ent_burst_x.pack(side="left", padx=2, pady=6)
+        self.ent_burst_y = make_entry(pos_strip, width=68, placeholder_text="Y")
+        self.ent_burst_y.pack(side="left", padx=(4, 2), pady=6)
         ctk.CTkButton(
             pos_strip,
-            text="🎯 Pick",
-            width=64,
+            text="Chọn điểm",
+            image=get_icon("target", ACCENT_CYAN, 14),
+            compound="left",
+            width=96,
             height=CTRL_HEIGHT,
-            corner_radius=8,
+            corner_radius=RADIUS["sm"],
             fg_color=BTN_SURFACE,
             hover_color=BTN_SURFACE_HOVER,
             text_color=ACCENT_CYAN,
-            font=get_font("Segoe UI", 11, "bold"),
+            font=get_font("Segoe UI", TYPOGRAPHY["caption"], "bold"),
             command=on_pick_location,
-        ).pack(side="right", padx=(4, 6), pady=4)
+        ).pack(side="right", padx=(4, 6), pady=6)
 
         # Row 5: Live Burst Progress Bar
         prog_row = ctk.CTkFrame(parent, fg_color="transparent")
-        prog_row.grid(row=8, column=0, columnspan=2, sticky="ew", padx=8, pady=(2, 6))
+        prog_row.grid(row=8, column=0, columnspan=2, sticky="ew", padx=12, pady=(2, 10))
         self.burst_progress = ctk.CTkProgressBar(
             prog_row,
             height=8,
-            corner_radius=5,
+            corner_radius=4,
             fg_color=BG_INPUT,
             progress_color=ACCENT_AMBER,
         )
         self.burst_progress.set(0.0)
-        self.burst_progress.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.burst_progress.pack(side="left", fill="x", expand=True, padx=(0, 10))
         self.lbl_burst_progress = ctk.CTkLabel(
             prog_row,
             text="0 / 0",
-            width=62,
+            width=64,
             anchor="e",
             text_color=TEXT_MUTED,
-            font=get_font("Consolas", 11, "bold"),
+            font=get_font("Consolas", TYPOGRAPHY["caption"], "bold"),
         )
         self.lbl_burst_progress.pack(side="right")
 

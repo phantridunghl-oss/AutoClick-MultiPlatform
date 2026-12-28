@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .models import AppConfig
 
@@ -16,6 +16,7 @@ class ProfileManager:
         self.storage_path = storage_path or (Path.home() / ".autoclicker_pro" / "profiles.json")
         self.active_profile: str = DEFAULT_PROFILE_NAMES[0]
         self.profiles: Dict[str, AppConfig] = {}
+        self.ui_state: Dict[str, Any] = {}
         self.load()
 
     def _ensure_defaults(self) -> None:
@@ -27,6 +28,7 @@ class ProfileManager:
 
     def load(self) -> None:
         self.profiles = {}
+        self.ui_state = {}
         if self.storage_path.exists():
             try:
                 raw = json.loads(self.storage_path.read_text(encoding="utf-8"))
@@ -38,21 +40,42 @@ class ProfileManager:
                 active = raw.get("active_profile", "")
                 if isinstance(active, str) and active in self.profiles:
                     self.active_profile = active
+                raw_ui_state = raw.get("ui_state")
+                if isinstance(raw_ui_state, dict):
+                    self.ui_state = dict(raw_ui_state)
             except Exception:
                 self.profiles = {}
+                self.ui_state = {}
         self._ensure_defaults()
 
     def save(self) -> None:
         self._ensure_defaults()
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
+        payload: Dict[str, Any] = {
             "active_profile": self.active_profile,
             "profiles": {name: cfg.normalize().to_dict() for name, cfg in self.profiles.items()},
         }
+        if self.ui_state:
+            payload["ui_state"] = dict(self.ui_state)
         self.storage_path.write_text(
             json.dumps(payload, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+
+    def get_mini_bar_pos(self) -> Optional[Tuple[int, int]]:
+        raw = self.ui_state.get("mini_bar_pos")
+        if (
+            isinstance(raw, (list, tuple))
+            and len(raw) == 2
+            and isinstance(raw[0], (int, float))
+            and isinstance(raw[1], (int, float))
+        ):
+            return int(raw[0]), int(raw[1])
+        return None
+
+    def set_mini_bar_pos(self, x: int, y: int) -> None:
+        self.ui_state["mini_bar_pos"] = [int(x), int(y)]
+        self.save()
 
     def list_names(self) -> List[str]:
         self._ensure_defaults()
