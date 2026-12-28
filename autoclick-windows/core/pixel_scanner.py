@@ -1,6 +1,7 @@
 """Ultra-fast 1x1 pixel color sampler using mss for Pixel Color Trigger."""
 from __future__ import annotations
 
+import threading
 from typing import Optional, Tuple
 
 try:
@@ -31,17 +32,39 @@ class PixelScanner:
     """Thread-safe wrapper around mss capturing a 1x1 screen region."""
 
     def __init__(self) -> None:
-        self._sct = None
+        self._local = threading.local()
+
+    def _get_sct(self):
+        sct = getattr(self._local, "sct", None)
+        if sct is None and mss is not None:
+            sct = mss.mss()
+            self._local.sct = sct
+        return sct
+
+    def close(self) -> None:
+        sct = getattr(self._local, "sct", None)
+        if sct is not None:
+            try:
+                sct.close()
+            except Exception:
+                pass
+            self._local.sct = None
 
     def grab_pixel(self, x: int, y: int) -> Optional[RGB]:
         if mss is None:
             return None
-        try:
-            with mss.mss() as sct:
-                region = {"left": int(x), "top": int(y), "width": 1, "height": 1}
+        region = {"left": int(x), "top": int(y), "width": 1, "height": 1}
+        for attempt in range(2):
+            try:
+                sct = self._get_sct()
+                if sct is None:
+                    return None
                 shot = sct.grab(region)
                 # mss pixel() returns (R, G, B)
                 r, g, b = shot.pixel(0, 0)
                 return (int(r), int(g), int(b))
-        except Exception:
-            return None
+            except Exception:
+                self.close()
+                if attempt == 1:
+                    return None
+        return None

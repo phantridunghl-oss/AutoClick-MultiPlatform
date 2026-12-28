@@ -656,6 +656,48 @@ class TestAutoClickerCore(unittest.TestCase):
         self.assertFalse(rec2.is_recording)
         self.assertEqual(rec2.steps, [])
 
+    def test_adaptive_ui_queue_relaxes_when_idle_and_logs_errors(self):
+        from core.ui_queue import UI_POLL_ACTIVE_MS, UI_POLL_IDLE_MS, AdaptiveUIQueue
+
+        q = AdaptiveUIQueue(active_ms=UI_POLL_ACTIVE_MS, idle_ms=UI_POLL_IDLE_MS, burst_hold_sec=0.2)
+        t0 = time.perf_counter()
+        self.assertEqual(q.next_poll_ms(is_active=True, now=t0 + 5.0), UI_POLL_ACTIVE_MS)
+        self.assertEqual(q.next_poll_ms(is_active=False, now=t0 + 0.05), UI_POLL_ACTIVE_MS)
+        self.assertEqual(q.next_poll_ms(is_active=False, now=t0 + 0.5), UI_POLL_IDLE_MS)
+
+        results = []
+        errors = []
+        q.put_nowait(lambda: results.append("first"))
+        q.put_nowait(lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+        q.put_nowait(lambda: results.append("after_error"))
+        # Non-empty queue stays on active polling interval
+        self.assertEqual(q.next_poll_ms(is_active=False, now=time.perf_counter() + 5.0), UI_POLL_ACTIVE_MS)
+
+        drained = q.drain(max_items=50, on_error=lambda e: errors.append(str(e)))
+        self.assertEqual(drained, 3)
+        self.assertEqual(results, ["first", "after_error"])
+        self.assertEqual(errors, ["boom"])
+        # Immediately after draining, stays active during burst hold then relaxes to idle
+        now = time.perf_counter()
+        self.assertEqual(q.next_poll_ms(is_active=False, now=now + 0.05), UI_POLL_ACTIVE_MS)
+        self.assertEqual(q.next_poll_ms(is_active=False, now=now + 0.5), UI_POLL_IDLE_MS)
+
+    def test_precise_sleep_10ms_accuracy_and_stop(self):
+        import threading
+        from core.win32_input import precise_sleep
+
+        t0 = time.perf_counter()
+        precise_sleep(0.010)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertGreaterEqual(elapsed_ms, 8.5)
+        self.assertLess(elapsed_ms, 40.0)
+
+        stop = threading.Event()
+        stop.set()
+        t1 = time.perf_counter()
+        precise_sleep(1.0, stop_checker=stop.is_set)
+        self.assertLess(time.perf_counter() - t1, 0.05)
+
 
 class BindingTests(unittest.TestCase):
     def test_label_and_roundtrip(self):

@@ -183,10 +183,10 @@ def precise_sleep(seconds: float, stop_checker=None) -> None:
         remaining = deadline - time.perf_counter()
         if remaining <= 0:
             return
-        if remaining > 0.015:
-            time.sleep(min(remaining - 0.005, 0.02))
-        elif remaining > 0.002:
-            time.sleep(0.001)
+        if remaining > 0.022:
+            time.sleep(0.02)
+        elif remaining > 0.0015:
+            time.sleep(remaining - 0.0005)
         else:
             while time.perf_counter() < deadline:
                 if stop_checker and stop_checker():
